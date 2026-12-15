@@ -35,6 +35,7 @@ impl EnvelistApp {
 
         let rows = self.archived_rows(now);
         let area = chrome::list_rect(content, 153.0);
+        self.hovered_row = None;
 
         if rows.is_empty() {
             if total == 0 {
@@ -60,6 +61,7 @@ impl EnvelistApp {
             let mut hovered = None;
             let mut restore = None;
             let mut start = None;
+            let mut copy_request = None;
             let mut ask_delete = None;
             let mut confirmed = None;
             let mut tag_change = None;
@@ -106,8 +108,10 @@ impl EnvelistApp {
                                 checkbox: false,
                                 done: true,
                                 hover_fill: true,
+                                alternate: false,
                                 actions: RowActions {
                                     edit: true,
+                                    copy: true,
                                     delete: true,
                                     restore: true,
                                 },
@@ -126,6 +130,9 @@ impl EnvelistApp {
                         if outcome.edit || outcome.double_clicked {
                             start = Some((row.id.clone(), row.text.clone()));
                         }
+                        if outcome.copy {
+                            copy_request = Some(row.id.clone());
+                        }
                         if outcome.delete {
                             ask_delete = Some(row.id.clone());
                         }
@@ -143,6 +150,9 @@ impl EnvelistApp {
             }
             if let Some((id, text)) = start {
                 self.start_edit(&id, &text);
+            }
+            if let Some(id) = copy_request {
+                self.copy_entry(ui.ctx(), &id);
             }
             if let Some(id) = ask_delete {
                 self.request_delete(&id);
@@ -165,16 +175,16 @@ impl EnvelistApp {
             self.text_focused = true;
         }
 
-        chrome::bottom_hint(
-            ui,
-            content,
-            &format!(
+        let hint = if self.copied_recently() {
+            "Copied to clipboard".to_owned()
+        } else {
+            format!(
                 "{} restore · {} delete permanently · double-click to edit",
                 crate::platform::shortcut("Shift+R"),
                 crate::platform::DELETE
-            ),
-            self.store.last_error(),
-        );
+            )
+        };
+        chrome::bottom_hint(ui, content, &hint, self.store.last_error());
     }
 
     fn archived_rows(&self, now: chrono::DateTime<Local>) -> Vec<ArchivedRow> {

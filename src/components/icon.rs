@@ -23,6 +23,7 @@ pub enum Icon {
     Chevron,
     Check,
     Edit,
+    Copy,
     Delete,
 }
 
@@ -41,6 +42,7 @@ impl Icon {
             Icon::Chevron => Lucide::ChevronDown,
             Icon::Check => Lucide::Check,
             Icon::Edit => Lucide::Pencil,
+            Icon::Copy => Lucide::Copy,
             Icon::Delete => Lucide::Trash,
         }
     }

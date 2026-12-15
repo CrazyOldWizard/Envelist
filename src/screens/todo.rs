@@ -34,6 +34,7 @@ impl EnvelistApp {
 
         let rows = self.todo_rows(now);
         let area = chrome::list_rect(content, divider_y - content.top() + 17.0);
+        self.hovered_row = None;
 
         if rows.is_empty() {
             empty_state::empty_state(
@@ -45,10 +46,12 @@ impl EnvelistApp {
             );
         } else {
             let confirming = self.confirming.clone();
+            let alternate_rows = self.settings.alternate_rows;
             let mut editing = self.editing.take();
             let mut hovered = None;
             let mut ticked = None;
             let mut start = None;
+            let mut copy_request = None;
             let mut ask_delete = None;
             let mut confirmed = None;
             let mut tag_change = None;
@@ -57,7 +60,7 @@ impl EnvelistApp {
             let mut abandoned = false;
 
             chrome::list(ui, area, "todo-list", |ui| {
-                for row in &rows {
+                for (index, row) in rows.iter().enumerate() {
                     if confirming.as_deref() == Some(row.id.as_str()) {
                         let outcome = entry_row::confirm_row(
                             ui,
@@ -95,8 +98,10 @@ impl EnvelistApp {
                                 checkbox: true,
                                 done: row.done,
                                 hover_fill: !row.done,
+                                alternate: alternate_rows && index % 2 == 1,
                                 actions: RowActions {
                                     edit: true,
+                                    copy: true,
                                     delete: true,
                                     restore: false,
                                 },
@@ -115,6 +120,9 @@ impl EnvelistApp {
                         if outcome.edit || outcome.double_clicked {
                             start = Some((row.id.clone(), row.text.clone()));
                         }
+                        if outcome.copy {
+                            copy_request = Some(row.id.clone());
+                        }
                         if outcome.delete {
                             ask_delete = Some(row.id.clone());
                         }
@@ -132,6 +140,9 @@ impl EnvelistApp {
             }
             if let Some((id, text)) = start {
                 self.start_edit(&id, &text);
+            }
+            if let Some(id) = copy_request {
+                self.copy_entry(ui.ctx(), &id);
             }
             if let Some(id) = ask_delete {
                 self.request_delete(&id);

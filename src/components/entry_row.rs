@@ -31,6 +31,7 @@ const TAG_DOT: f32 = 5.5;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RowActions {
     pub edit: bool,
+    pub copy: bool,
     pub delete: bool,
     pub restore: bool,
 }
@@ -39,6 +40,7 @@ pub struct RowActions {
 enum Action {
     Restore,
     Edit,
+    Copy,
     Delete,
 }
 
@@ -50,6 +52,9 @@ impl RowActions {
         }
         if self.edit {
             actions.push((Icon::Edit, Action::Edit));
+        }
+        if self.copy {
+            actions.push((Icon::Copy, Action::Copy));
         }
         if self.delete {
             actions.push((Icon::Delete, Action::Delete));
@@ -75,6 +80,7 @@ pub struct RowSpec<'a> {
     pub checkbox: bool,
     pub done: bool,
     pub hover_fill: bool,
+    pub alternate: bool,
     pub actions: RowActions,
     pub tag: Option<Tag>,
 }
@@ -85,6 +91,7 @@ pub struct RowOutcome {
     pub double_clicked: bool,
     pub ticked: bool,
     pub edit: bool,
+    pub copy: bool,
     pub delete: bool,
     pub restore: bool,
     pub tag_clicked: bool,
@@ -151,6 +158,9 @@ pub fn display_row(
 
     let painter = ui.painter();
     let radius = CornerRadius::same(theme::radius::MD);
+    if spec.alternate {
+        painter.rect_filled(rect, radius, theme::p().row_alternate);
+    }
     if spec.hover_fill && pointer_inside {
         painter.rect_filled(rect, radius, theme::p().hover);
     }
@@ -254,13 +264,18 @@ pub fn display_row(
             match action {
                 Action::Restore => outcome.restore = true,
                 Action::Edit => outcome.edit = true,
+                Action::Copy => outcome.copy = true,
                 Action::Delete => outcome.delete = true,
             }
         }
     }
 
-    let consumed =
-        outcome.ticked || outcome.edit || outcome.delete || outcome.restore || outcome.tag_clicked;
+    let consumed = outcome.ticked
+        || outcome.edit
+        || outcome.copy
+        || outcome.delete
+        || outcome.restore
+        || outcome.tag_clicked;
     outcome.clicked = row.clicked() && !consumed;
     outcome.double_clicked = row.double_clicked() && !consumed;
     outcome.hovered = pointer_inside;
@@ -289,6 +304,7 @@ pub fn editing_row(
         checkbox: false,
         done: false,
         hover_fill: false,
+        alternate: false,
         actions: RowActions::default(),
         tag: None,
     };

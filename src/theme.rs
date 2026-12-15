@@ -24,6 +24,7 @@ use egui::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
     pub background: Color32,
+    pub row_alternate: Color32,
     pub surface: Color32,
     pub surface_raised: Color32,
     pub surface_sunken: Color32,
@@ -52,6 +53,7 @@ pub struct Palette {
 /// dates from an older palette and fails WCAG AA on Background and Surface.
 pub const DESIGN: Palette = Palette {
     background: Color32::from_rgb(0x31, 0x33, 0x38),
+    row_alternate: Color32::from_rgb(0x2B, 0x2D, 0x31),
     surface: Color32::from_rgb(0x2B, 0x2D, 0x31),
     surface_raised: Color32::from_rgb(0x38, 0x3A, 0x40),
     surface_sunken: Color32::from_rgb(0x1E, 0x1F, 0x22),
@@ -77,8 +79,9 @@ pub const DESIGN: Palette = Palette {
 };
 
 /// `(key, label)` for every token, in the order the settings panel lists them.
-pub const TOKENS: [(&str, &str); 23] = [
+pub const TOKENS: [(&str, &str); 24] = [
     ("background", "Background"),
+    ("row_alternate", "Alternate row"),
     ("surface", "Surface"),
     ("surface_raised", "Surface raised"),
     ("surface_sunken", "Surface sunken"),
@@ -107,6 +110,7 @@ impl Palette {
     pub fn get(&self, key: &str) -> Color32 {
         match key {
             "background" => self.background,
+            "row_alternate" => self.row_alternate,
             "surface" => self.surface,
             "surface_raised" => self.surface_raised,
             "surface_sunken" => self.surface_sunken,
@@ -136,6 +140,7 @@ impl Palette {
     pub fn set(&mut self, key: &str, color: Color32) {
         let slot = match key {
             "background" => &mut self.background,
+            "row_alternate" => &mut self.row_alternate,
             "surface" => &mut self.surface,
             "surface_raised" => &mut self.surface_raised,
             "surface_sunken" => &mut self.surface_sunken,
@@ -672,11 +677,14 @@ mod tests {
         let d = DESIGN;
         let pairs = [
             ("text on background", d.text, d.background),
+            ("text on alternate row", d.text, d.row_alternate),
             ("text on surface", d.text, d.surface),
             ("text on selected", d.text, d.selected),
             ("muted on background", d.text_muted, d.background),
+            ("muted on alternate row", d.text_muted, d.row_alternate),
             ("muted on surface", d.text_muted, d.surface),
             ("subtle on background", d.text_subtle, d.background),
+            ("subtle on alternate row", d.text_subtle, d.row_alternate),
             ("subtle on surface", d.text_subtle, d.surface),
             ("subtle on hover", d.text_subtle, d.hover),
             ("subtle on input", d.text_subtle, d.input),

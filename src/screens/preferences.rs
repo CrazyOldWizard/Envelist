@@ -110,7 +110,7 @@ fn field_label(ui: &mut Ui, text: &str) {
 }
 
 fn appearance(app: &mut EnvelistApp, ui: &mut Ui) {
-    section(ui, "Appearance", "type, font and clock", |ui| {
+    section(ui, "Appearance", "type, font, clock and rows", |ui| {
         ui.horizontal(|ui| {
             field_label(ui, "Size");
             let changed = slider::slider(
@@ -207,6 +207,25 @@ fn appearance(app: &mut EnvelistApp, ui: &mut Ui) {
         });
         ui.add_space(space::S4);
         caption(ui, "Archived entries show times in this format.");
+
+        ui.add_space(space::S12);
+        ui.horizontal(|ui| {
+            field_label(ui, "Rows");
+            let toggled = toggle(
+                ui,
+                "alternate-rows",
+                "Alternate row colors",
+                &mut app.settings.alternate_rows,
+            );
+            if toggled {
+                app.settings_dirty = true;
+            }
+        });
+        ui.add_space(space::S4);
+        caption(
+            ui,
+            "Every second row in Todo and Notes uses the Alternate row color set under Colors.",
+        );
     });
 }
 

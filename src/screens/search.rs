@@ -90,6 +90,7 @@ pub fn screen(app: &mut EnvelistApp, ui: &mut Ui, content: Rect) {
                         checkbox: false,
                         done: row.done,
                         hover_fill: true,
+                        alternate: false,
                         actions: RowActions::default(),
                         tag: row.tag,
                     },

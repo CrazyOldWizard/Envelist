@@ -41,6 +41,8 @@ pub struct Settings {
     /// `#rrggbb` overrides keyed by token name; missing tokens use the design.
     pub colors: BTreeMap<String, String>,
     pub clock: Clock,
+    /// Every second Todo and Notes row uses the alternate row color.
+    pub alternate_rows: bool,
     pub always_on_top: bool,
     pub window: Option<WindowState>,
     /// Rail shows icons only when true.
@@ -58,6 +60,7 @@ impl Default for Settings {
             body_size: theme::DEFAULT_BODY,
             colors: BTreeMap::new(),
             clock: Clock::TwelveHour,
+            alternate_rows: false,
             always_on_top: false,
             window: None,
             rail_collapsed: false,
@@ -108,6 +111,7 @@ impl Settings {
         self.body_size = theme::DEFAULT_BODY;
         self.colors.clear();
         self.clock = Clock::TwelveHour;
+        self.alternate_rows = false;
     }
 
     pub fn rail_width(&self) -> f32 {
@@ -251,6 +255,7 @@ mod tests {
             "body_size": 17.5,
             "colors": {"background": "#112233", "primary": "#445566"},
             "clock": "24h",
+            "alternate_rows": true,
             "always_on_top": true,
             "window": {"x": 10.0, "y": 20.0, "w": 900.0, "h": 600.0},
             "rail_collapsed": true
@@ -260,6 +265,7 @@ mod tests {
         assert_eq!(settings.body_size, 17.5);
         assert_eq!(settings.colors["primary"], "#445566");
         assert_eq!(settings.clock, Clock::TwentyFourHour);
+        assert!(settings.alternate_rows);
         assert!(settings.always_on_top);
         assert!(settings.rail_collapsed);
         assert_eq!(
@@ -278,6 +284,7 @@ mod tests {
         assert_eq!(reloaded.body_size, settings.body_size);
         assert_eq!(reloaded.colors, settings.colors);
         assert_eq!(reloaded.clock, settings.clock);
+        assert_eq!(reloaded.alternate_rows, settings.alternate_rows);
         assert_eq!(reloaded.always_on_top, settings.always_on_top);
         assert_eq!(reloaded.window, settings.window);
         assert_eq!(reloaded.rail_collapsed, settings.rail_collapsed);
@@ -307,6 +314,7 @@ mod tests {
         assert!(settings.font_family.is_none());
         assert!(settings.colors.is_empty());
         assert_eq!(settings.clock, Clock::TwelveHour);
+        assert!(!settings.alternate_rows);
         assert!(!settings.always_on_top);
     }
 
@@ -342,11 +350,13 @@ mod tests {
             .colors
             .insert("primary".to_owned(), "#123456".to_owned());
         settings.clock = Clock::TwentyFourHour;
+        settings.alternate_rows = true;
         settings.reset_look();
         assert!(settings.font_family.is_none());
         assert_eq!(settings.body_size, theme::DEFAULT_BODY);
         assert!(settings.colors.is_empty());
         assert_eq!(settings.clock, Clock::TwelveHour);
+        assert!(!settings.alternate_rows);
     }
 
     #[test]

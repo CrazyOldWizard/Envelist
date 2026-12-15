@@ -362,16 +362,21 @@ impl EnvelistApp {
         self.last_tick = None;
     }
 
-    /// Copies the hovered todo's text to the system clipboard.
-    fn copy_hovered(&mut self, ctx: &Context) {
-        let Some(id) = self.hovered_row.as_deref() else {
-            return;
-        };
+    /// Copies one entry's text to the system clipboard.
+    pub(crate) fn copy_entry(&mut self, ctx: &Context, id: &str) {
         let Some(entry) = self.store.entries().iter().find(|entry| entry.id == id) else {
             return;
         };
         ctx.copy_text(entry.text.clone());
         self.copied_at = Some(Instant::now());
+    }
+
+    /// Copies the hovered entry's text to the system clipboard.
+    fn copy_hovered(&mut self, ctx: &Context) {
+        let Some(id) = self.hovered_row.clone() else {
+            return;
+        };
+        self.copy_entry(ctx, &id);
     }
 
     pub(crate) fn copied_recently(&self) -> bool {
@@ -423,7 +428,8 @@ impl EnvelistApp {
 
     fn shortcuts(&mut self, ctx: &Context) {
         let typing = self.text_focused;
-        let (primary, shift, z, n, r, backspace, k, escape, c) = ctx.input(|i| {
+        let copy = is_copy_event(ctx);
+        let (primary, shift, z, n, r, backspace, k, escape) = ctx.input(|i| {
             (
                 i.modifiers.ctrl || i.modifiers.command,
                 i.modifiers.shift,
@@ -433,7 +439,6 @@ impl EnvelistApp {
                 i.key_pressed(Key::Backspace),
                 i.key_pressed(Key::K),
                 i.key_pressed(Key::Escape),
-                i.key_pressed(Key::C),
             )
         });
 
@@ -466,7 +471,7 @@ impl EnvelistApp {
         if primary && !shift && z && !typing {
             self.undo_tick();
         }
-        if primary && c && !typing && self.route == Route::Todo {
+        if should_copy_hovered(self.route, typing, copy) {
             self.copy_hovered(ctx);
         }
         if backspace
@@ -550,6 +555,18 @@ impl EnvelistApp {
     }
 }
 
+fn is_copy_event(ctx: &Context) -> bool {
+    ctx.input(|i| {
+        i.events
+            .iter()
+            .any(|event| matches!(event, egui::Event::Copy))
+    })
+}
+
+fn should_copy_hovered(route: Route, typing: bool, copy: bool) -> bool {
+    copy && !typing && matches!(route, Route::Todo | Route::Notes | Route::Archived)
+}
+
 impl eframe::App for EnvelistApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -625,10 +642,38 @@ impl eframe::App for EnvelistApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::{Context, Event, RawInput, pos2, vec2};
+
+    fn copies_in_frame(events: Vec<Event>) -> bool {
+        let ctx = Context::default();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 200.0))),
+            events,
+            ..Default::default()
+        };
+        let mut copied = false;
+        let mut output = ctx.run_ui(input, |ui| {
+            copied = is_copy_event(ui.ctx());
+        });
+        output.textures_delta.clear();
+        copied
+    }
 
     #[test]
     fn undo_window_expires_after_five_seconds() {
         assert!(UNDO_WINDOW >= Duration::from_secs(5));
         assert!(LINGER >= Duration::from_millis(600));
+    }
+
+    #[test]
+    fn copy_event_copies_hovered_row_only_when_not_typing() {
+        assert!(!copies_in_frame(Vec::new()));
+        let copy = copies_in_frame(vec![Event::Copy]);
+        assert!(copy);
+        for route in [Route::Todo, Route::Notes, Route::Archived] {
+            assert!(should_copy_hovered(route, false, copy));
+            assert!(!should_copy_hovered(route, true, copy));
+        }
+        assert!(!should_copy_hovered(Route::Reports, false, copy));
     }
 }

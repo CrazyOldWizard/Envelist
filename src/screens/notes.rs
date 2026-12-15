@@ -36,9 +36,11 @@ impl EnvelistApp {
 
         // Notes have no designed empty state; the list simply stays empty.
         let confirming = self.confirming.clone();
+        let alternate_rows = self.settings.alternate_rows;
         let mut editing = self.editing.take();
         let mut hovered = None;
         let mut start = None;
+        let mut copy_request = None;
         let mut ask_delete = None;
         let mut confirmed = None;
         let mut tag_change = None;
@@ -47,7 +49,7 @@ impl EnvelistApp {
         let mut abandoned = false;
 
         chrome::list(ui, area, "notes-list", |ui| {
-            for row in &rows {
+            for (index, row) in rows.iter().enumerate() {
                 if confirming.as_deref() == Some(row.id.as_str()) {
                     let outcome = entry_row::confirm_row(
                         ui,
@@ -85,8 +87,10 @@ impl EnvelistApp {
                             checkbox: false,
                             done: false,
                             hover_fill: false,
+                            alternate: alternate_rows && index % 2 == 1,
                             actions: RowActions {
                                 edit: true,
+                                copy: true,
                                 delete: true,
                                 restore: false,
                             },
@@ -101,6 +105,9 @@ impl EnvelistApp {
                     }
                     if outcome.edit || outcome.double_clicked {
                         start = Some((row.id.clone(), row.text.clone()));
+                    }
+                    if outcome.copy {
+                        copy_request = Some(row.id.clone());
                     }
                     if outcome.delete {
                         ask_delete = Some(row.id.clone());
@@ -120,6 +127,9 @@ impl EnvelistApp {
         if let Some((id, text)) = start {
             self.start_edit(&id, &text);
         }
+        if let Some(id) = copy_request {
+            self.copy_entry(ui.ctx(), &id);
+        }
         if let Some(id) = ask_delete {
             self.request_delete(&id);
         }
@@ -137,15 +147,15 @@ impl EnvelistApp {
             self.text_focused = true;
         }
 
-        chrome::bottom_hint(
-            ui,
-            content,
-            &format!(
+        let hint = if self.copied_recently() {
+            "Copied to clipboard".to_owned()
+        } else {
+            format!(
                 "Enter saves · Shift+Enter new line · {} new note · double-click to edit",
                 crate::platform::shortcut("N")
-            ),
-            self.store.last_error(),
-        );
+            )
+        };
+        chrome::bottom_hint(ui, content, &hint, self.store.last_error());
     }
 
     fn note_rows(&self, now: DateTime<Utc>) -> Vec<NoteRow> {

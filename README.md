@@ -60,8 +60,9 @@ none → red → yellow → green → blue → none; the color is saved with the
 so it survives restarts and syncs nowhere.
 
 Every row can be **edited** (double-click it, or use the pencil that appears on
-hover) and **deleted** (the trash icon, confirmed inline in the row). Editing
-happens in place: `Enter` saves, `Esc` cancels, clicking away saves.
+hover), **copied** (the copy icon, or `Ctrl+C` while hovering) and **deleted**
+(the trash icon, confirmed inline in the row). Editing happens in place:
+`Enter` saves, `Esc` cancels, clicking away saves.
 
 The gear at the bottom of the rail opens **Preferences** in the content area. The
 row of icons above it collapses the rail to icons only (64 px), giving the lists
@@ -92,11 +93,11 @@ otherwise.
 | `Ctrl+N` | New note — jumps to Notes and focuses the composer |
 | `Ctrl+R` | Run the report — jumps to Reports and refreshes it |
 | `Ctrl+Shift+R` | Restore the hovered archived row |
-| `Ctrl+C` | Copy the text of the todo you are hovering over |
+| `Ctrl+C` | Copy the text of the row you are hovering over (Todo, Notes or Archived) |
 | `Backspace` | Ask to delete the hovered archived row |
 | `Ctrl+K` | Search every entry; `Enter` opens the first match, `Esc` closes |
 
-Hovering any row reveals its actions: restore (Archived), edit, and delete.
+Hovering any row reveals its actions: restore (Archived), edit, copy and delete.
 
 ## Preferences
 
@@ -108,6 +109,8 @@ Hovering any row reveals its actions: restore (Archived), edit, and delete.
 - **Size** — the body size, from 11 to 20 px. The whole type scale follows it.
 - **Font** — any family installed on the machine, or the bundled Inter.
 - **Clock** — archived times use a 12-hour clock by default; choose 24-hour here.
+- **Alternate rows** — every second row in Todo and Notes uses the slightly
+  different **Alternate row** color, which can be changed under **Colors**.
 - **Colors** — every token in the theme can be overridden, with a live preview.
   Each token has editable **hex** and **rgb** fields next to its swatch, so a
   value can be typed as well as picked. Unset tokens keep the design value, and
