@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +14,8 @@ use crate::theme::{self, FontFace, Palette};
 
 pub const DEFAULT_WIDTH: f32 = crate::theme::APP_W;
 pub const DEFAULT_HEIGHT: f32 = crate::theme::APP_H;
+pub const DEFAULT_TICK_LINGER_MS: u64 = 600;
+pub const MAX_TICK_LINGER_MS: u64 = 5_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowState {
@@ -43,6 +46,8 @@ pub struct Settings {
     pub clock: Clock,
     /// Every second Todo and Notes row uses the alternate row color.
     pub alternate_rows: bool,
+    /// How long a ticked todo remains visible before it leaves the list.
+    pub tick_linger_ms: u64,
     pub always_on_top: bool,
     pub window: Option<WindowState>,
     /// Rail shows icons only when true.
@@ -61,6 +66,7 @@ impl Default for Settings {
             colors: BTreeMap::new(),
             clock: Clock::TwelveHour,
             alternate_rows: false,
+            tick_linger_ms: DEFAULT_TICK_LINGER_MS,
             always_on_top: false,
             window: None,
             rail_collapsed: false,
@@ -104,6 +110,10 @@ impl Settings {
 
     pub fn palette(&self) -> Palette {
         Palette::with_overrides(&self.colors)
+    }
+
+    pub fn tick_linger(&self) -> Duration {
+        Duration::from_millis(self.tick_linger_ms.min(MAX_TICK_LINGER_MS))
     }
 
     pub fn reset_look(&mut self) {
@@ -256,6 +266,7 @@ mod tests {
             "colors": {"background": "#112233", "primary": "#445566"},
             "clock": "24h",
             "alternate_rows": true,
+            "tick_linger_ms": 1200,
             "always_on_top": true,
             "window": {"x": 10.0, "y": 20.0, "w": 900.0, "h": 600.0},
             "rail_collapsed": true
@@ -266,6 +277,7 @@ mod tests {
         assert_eq!(settings.colors["primary"], "#445566");
         assert_eq!(settings.clock, Clock::TwentyFourHour);
         assert!(settings.alternate_rows);
+        assert_eq!(settings.tick_linger_ms, 1200);
         assert!(settings.always_on_top);
         assert!(settings.rail_collapsed);
         assert_eq!(
@@ -285,6 +297,7 @@ mod tests {
         assert_eq!(reloaded.colors, settings.colors);
         assert_eq!(reloaded.clock, settings.clock);
         assert_eq!(reloaded.alternate_rows, settings.alternate_rows);
+        assert_eq!(reloaded.tick_linger_ms, settings.tick_linger_ms);
         assert_eq!(reloaded.always_on_top, settings.always_on_top);
         assert_eq!(reloaded.window, settings.window);
         assert_eq!(reloaded.rail_collapsed, settings.rail_collapsed);
@@ -315,7 +328,23 @@ mod tests {
         assert!(settings.colors.is_empty());
         assert_eq!(settings.clock, Clock::TwelveHour);
         assert!(!settings.alternate_rows);
+        assert_eq!(settings.tick_linger_ms, DEFAULT_TICK_LINGER_MS);
         assert!(!settings.always_on_top);
+    }
+
+    #[test]
+    fn tick_linger_defaults_to_600ms_and_is_clamped() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.tick_linger(), Duration::from_millis(600));
+
+        settings.tick_linger_ms = MAX_TICK_LINGER_MS + 1;
+        assert_eq!(
+            settings.tick_linger(),
+            Duration::from_millis(MAX_TICK_LINGER_MS)
+        );
+
+        settings.tick_linger_ms = 0;
+        assert!(settings.tick_linger().is_zero());
     }
 
     #[test]
@@ -351,12 +380,14 @@ mod tests {
             .insert("primary".to_owned(), "#123456".to_owned());
         settings.clock = Clock::TwentyFourHour;
         settings.alternate_rows = true;
+        settings.tick_linger_ms = 1200;
         settings.reset_look();
         assert!(settings.font_family.is_none());
         assert_eq!(settings.body_size, theme::DEFAULT_BODY);
         assert!(settings.colors.is_empty());
         assert_eq!(settings.clock, Clock::TwelveHour);
         assert!(!settings.alternate_rows);
+        assert_eq!(settings.tick_linger_ms, 1200);
     }
 
     #[test]

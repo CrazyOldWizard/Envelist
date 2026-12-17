@@ -13,8 +13,6 @@ use crate::settings::{self, Settings, WindowState};
 use crate::theme;
 use crate::update::{self, Status as UpdateStatus};
 
-/// How long a ticked row stays visible in its Done state.
-const LINGER: Duration = Duration::from_millis(600);
 /// How long `Ctrl+Z` can restore a tick.
 const UNDO_WINDOW: Duration = Duration::from_secs(5);
 /// How long the "copied" hint stays in the bottom bar.
@@ -332,9 +330,10 @@ impl EnvelistApp {
     pub(crate) fn tick(&mut self, id: &str) {
         self.store.tick(id);
         let now = Instant::now();
-        self.tick_linger = Some(TickLinger {
+        let linger = self.settings.tick_linger();
+        self.tick_linger = (!linger.is_zero()).then(|| TickLinger {
             id: id.to_owned(),
-            until: now + LINGER,
+            until: now + linger,
         });
         self.last_tick = Some(LastTick {
             id: id.to_owned(),
@@ -662,7 +661,6 @@ mod tests {
     #[test]
     fn undo_window_expires_after_five_seconds() {
         assert!(UNDO_WINDOW >= Duration::from_secs(5));
-        assert!(LINGER >= Duration::from_millis(600));
     }
 
     #[test]

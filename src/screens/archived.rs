@@ -90,7 +90,6 @@ impl EnvelistApp {
                             ui,
                             ("edit", row.id.as_str()),
                             &mut edit.buffer,
-                            &row.text,
                             focus,
                         );
                         if outcome.cancel {

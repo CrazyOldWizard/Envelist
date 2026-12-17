@@ -39,6 +39,8 @@ pub fn screen(app: &mut EnvelistApp, ui: &mut Ui, content: Rect) {
         .show(&mut child, |ui| {
             appearance(app, ui);
             ui.add_space(space::S16);
+            behavior(app, ui);
+            ui.add_space(space::S16);
             window_section(app, ui);
             ui.add_space(space::S16);
             updates(app, ui);
@@ -224,7 +226,37 @@ fn appearance(app: &mut EnvelistApp, ui: &mut Ui) {
         ui.add_space(space::S4);
         caption(
             ui,
-            "Every second row in Todo and Notes uses the Alternate row color set under Colors.",
+            "Every second row from the bottom in Todo and Notes uses the Alternate row color set under Colors.",
+        );
+    });
+}
+
+fn behavior(app: &mut EnvelistApp, ui: &mut Ui) {
+    section(ui, "Behavior", "what happens when you tick a todo", |ui| {
+        ui.horizontal(|ui| {
+            field_label(ui, "Tick delay");
+            let mut seconds = app.settings.tick_linger_ms as f32 / 1000.0;
+            let changed = slider::slider(
+                ui,
+                "tick-linger",
+                300.0,
+                &mut seconds,
+                slider::SliderSpec {
+                    range: 0.0..=crate::settings::MAX_TICK_LINGER_MS as f32 / 1000.0,
+                    step: 0.1,
+                    suffix: " s",
+                },
+            );
+            let millis = (seconds * 1000.0).round() as u64;
+            if changed && app.settings.tick_linger_ms != millis {
+                app.settings.tick_linger_ms = millis;
+                app.settings_dirty = true;
+            }
+        });
+        ui.add_space(space::S4);
+        caption(
+            ui,
+            "How long a ticked todo stays visible before leaving the list. At 0 it leaves immediately; Ctrl+Z still restores it for five seconds.",
         );
     });
 }

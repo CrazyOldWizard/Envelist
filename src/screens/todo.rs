@@ -1,4 +1,4 @@
-//! Todo route: open todos plus the ticked row that lingers for 600 ms.
+//! Todo route: open todos plus the ticked row that lingers for the tick delay.
 
 use chrono::{DateTime, Local, Utc};
 use egui::{Rect, Ui};
@@ -80,7 +80,6 @@ impl EnvelistApp {
                             ui,
                             ("edit", row.id.as_str()),
                             &mut edit.buffer,
-                            &row.text,
                             focus,
                         );
                         if outcome.cancel {
@@ -98,7 +97,8 @@ impl EnvelistApp {
                                 checkbox: true,
                                 done: row.done,
                                 hover_fill: !row.done,
-                                alternate: alternate_rows && index % 2 == 1,
+                                alternate: alternate_rows
+                                    && entry_row::alternate_from_bottom(index, rows.len()),
                                 actions: RowActions {
                                     edit: true,
                                     copy: true,

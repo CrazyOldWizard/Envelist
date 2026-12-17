@@ -40,8 +40,8 @@ The builds are **not code-signed**:
 The left rail is the only navigation; there are four routes.
 
 - **Todo** — open todos with a checkbox and a compact age. Tick one and the row
-  shows as done for about 600 ms, then leaves the list. `Ctrl+Z` within five
-  seconds brings it back.
+  shows as done for the configured tick delay (600 ms by default), then leaves
+  the list. `Ctrl+Z` within five seconds brings it back.
 - **Notes** — plain text rows, no checkbox, relative timestamps. Notes can span
   lines: `Shift+Enter` adds one and the field grows; `Enter` saves.
 - **Archived** — done todos, newest first. Restore puts one back in Todo. The
@@ -54,6 +54,7 @@ todos, notes and the archive; click a result (or press `Enter` for the first) to
 jump to its list, and `Esc` closes it.
 
 Long entries wrap and their row grows to fit, so nothing is ever cut off.
+Inline edits grow the same way as you type, including across wrapped lines.
 
 Every row starts with a small color dot. Click it to cycle through
 none → red → yellow → green → blue → none; the color is saved with the entry,
@@ -109,8 +110,13 @@ Hovering any row reveals its actions: restore (Archived), edit, copy and delete.
 - **Size** — the body size, from 11 to 20 px. The whole type scale follows it.
 - **Font** — any family installed on the machine, or the bundled Inter.
 - **Clock** — archived times use a 12-hour clock by default; choose 24-hour here.
-- **Alternate rows** — every second row in Todo and Notes uses the slightly
-  different **Alternate row** color, which can be changed under **Colors**.
+- **Alternate rows** — every second row from the bottom in Todo and Notes uses
+  the slightly different **Alternate row** color, which can be changed under
+  **Colors**. Anchoring at the bottom keeps existing rows' colors stable when a
+  new row is added at the top.
+- **Tick delay** — how long a ticked todo stays visible before leaving the list,
+  from 0 to 5 seconds. At 0 it leaves immediately; `Ctrl+Z` still restores it
+  for five seconds.
 - **Colors** — every token in the theme can be overridden, with a live preview.
   Each token has editable **hex** and **rgb** fields next to its swatch, so a
   value can be typed as well as picked. Unset tokens keep the design value, and

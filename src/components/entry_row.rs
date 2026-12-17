@@ -7,9 +7,12 @@
 //! again. That was the archived restore flicker.
 
 use std::hash::Hash;
+use std::sync::Arc;
 
 use egui::{
-    Align2, CornerRadius, Layout, Margin, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
+    Align2, CornerRadius, Galley, Layout, Margin, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    UiBuilder,
+    epaint::text::{LayoutJob, TextFormat, TextWrapping},
     pos2, vec2,
 };
 
@@ -144,6 +147,12 @@ pub fn row_height(ui: &Ui, width: f32, spec: &RowSpec<'_>) -> f32 {
         usize::MAX,
     );
     (galley.size().y + PAD_Y * 2.0).max(theme::ROW_H)
+}
+
+/// Anchors the alternate fill at the bottom row so adding a new top row does
+/// not change existing rows' colors.
+pub fn alternate_from_bottom(index: usize, row_count: usize) -> bool {
+    row_count.saturating_sub(index + 1) % 2 == 1
 }
 
 pub fn display_row(
@@ -288,32 +297,53 @@ pub struct EditOutcome {
     pub focused: bool,
 }
 
-/// Edits an entry in place. Rows keep their height; long text scrolls within the
-/// field. Enter submits, Esc cancels, clicking away submits.
+fn edit_spec() -> Spec {
+    Spec::new(
+        theme::regular(theme::body()),
+        theme::body().line,
+        theme::p().text,
+    )
+}
+
+fn edit_galley(ui: &Ui, text: &str, max_width: f32) -> Arc<Galley> {
+    let spec = edit_spec();
+    let format = TextFormat {
+        font_id: spec.font,
+        color: spec.color,
+        line_height: Some(spec.line),
+        ..Default::default()
+    };
+    let mut job = LayoutJob::default();
+    job.append(text, 0.0, format);
+    job.keep_trailing_whitespace = true;
+    job.wrap = TextWrapping {
+        max_width,
+        max_rows: usize::MAX,
+        break_anywhere: false,
+        overflow_character: None,
+    };
+    ui.painter().layout_job(job)
+}
+
+fn edit_row_size(ui: &Ui, width: f32, text: &str) -> (f32, usize) {
+    let inner_width = (width - PAD_X * 2.0).max(0.0);
+    let galley = edit_galley(ui, text, inner_width);
+    let rows = galley.rows.len().max(1);
+    let content_height = galley.size().y.max(theme::body().line);
+    ((content_height + PAD_Y * 2.0).max(theme::ROW_H), rows)
+}
+
+/// Edits an entry in place. The row grows with wrapped text, explicit newlines
+/// and the caret's trailing line. Enter submits, Esc cancels, clicking away
+/// submits.
 pub fn editing_row(
     ui: &mut Ui,
     id_salt: impl Hash + std::fmt::Debug,
     buffer: &mut String,
-    shown_text: &str,
     request_focus: bool,
 ) -> EditOutcome {
     let width = ui.available_width();
-    let probe = RowSpec {
-        text: shown_text,
-        meta: "",
-        checkbox: false,
-        done: false,
-        hover_fill: false,
-        alternate: false,
-        actions: RowActions::default(),
-        tag: None,
-    };
-    // Grow with explicit new lines (Shift+Enter) as well as wrapped text, and
-    // cap the field at six rows.
-    let lines = buffer.split('\n').count().max(1);
-    let height = row_height(ui, width, &probe)
-        .max(PAD_Y * 2.0 + lines as f32 * theme::body().line)
-        .min(theme::ROW_H * 6.0);
+    let (height, rows) = edit_row_size(ui, width, buffer);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
 
     ui.painter().rect(
@@ -335,9 +365,9 @@ pub fn editing_row(
             .max_rect(inner)
             .layout(Layout::top_down(egui::Align::Min)),
     );
-    let rows = ((height - PAD_Y * 2.0) / theme::body().line)
-        .round()
-        .max(1.0) as usize;
+    let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
+        edit_galley(ui, buf.as_str(), wrap_width)
+    };
     let response = child.add(
         TextEdit::multiline(buffer)
             .id(id)
@@ -347,6 +377,7 @@ pub fn editing_row(
             .text_color(theme::p().text)
             .desired_width(inner.width())
             .desired_rows(rows)
+            .layouter(&mut layouter)
             .cursor_at_end(true),
     );
     let was_focused = response.has_focus();
@@ -441,4 +472,57 @@ pub fn confirm_row(
     .clicked();
 
     ConfirmOutcome { delete, cancel }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, RawInput};
+
+    fn edit_size(width: f32, text: &str) -> (f32, usize) {
+        let ctx = Context::default();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let mut size = (0.0, 0);
+        let mut output = ctx.run_ui(input, |ui| {
+            size = edit_row_size(ui, width, text);
+        });
+        output.textures_delta.clear();
+        size
+    }
+
+    #[test]
+    fn alternating_rows_anchor_at_the_bottom_and_survive_a_top_insert() {
+        let before: Vec<_> = (0..5)
+            .map(|index| alternate_from_bottom(index, 5))
+            .collect();
+        assert_eq!(before, vec![false, true, false, true, false]);
+
+        let after: Vec<_> = (0..5)
+            .map(|old_index| alternate_from_bottom(old_index + 1, 6))
+            .collect();
+        assert_eq!(before, after);
+        assert!(alternate_from_bottom(0, 6));
+    }
+
+    #[test]
+    fn edit_row_height_grows_for_wrapped_text_and_explicit_lines() {
+        let short = edit_size(240.0, "short");
+        let wrapped = edit_size(240.0, &"long wrapped text ".repeat(20));
+        assert!(wrapped.0 > short.0);
+        assert!(wrapped.1 > short.1);
+
+        let explicit = edit_size(240.0, "one\ntwo\nthree");
+        assert_eq!(explicit.1, 3);
+        assert!(explicit.0 >= short.0 + theme::body().line * 2.0);
+
+        let trailing = edit_size(240.0, "one\n");
+        assert_eq!(trailing.1, 2);
+        assert_eq!(edit_size(240.0, "").1, 1);
+
+        let shortened = edit_size(240.0, "short again");
+        assert!(shortened.0 < wrapped.0);
+    }
 }

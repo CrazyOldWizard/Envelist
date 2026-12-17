@@ -69,7 +69,6 @@ impl EnvelistApp {
                         ui,
                         ("edit", row.id.as_str()),
                         &mut edit.buffer,
-                        &row.text,
                         focus,
                     );
                     if outcome.cancel {
@@ -87,7 +86,8 @@ impl EnvelistApp {
                             checkbox: false,
                             done: false,
                             hover_fill: false,
-                            alternate: alternate_rows && index % 2 == 1,
+                            alternate: alternate_rows
+                                && entry_row::alternate_from_bottom(index, rows.len()),
                             actions: RowActions {
                                 edit: true,
                                 copy: true,
