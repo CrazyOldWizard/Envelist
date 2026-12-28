@@ -87,6 +87,10 @@ pub struct EnvelistApp {
     pub color_inputs: BTreeMap<String, ColorInputs>,
     pub update_status: UpdateStatus,
     update_rx: Option<std::sync::mpsc::Receiver<UpdateStatus>>,
+    #[cfg(windows)]
+    pub updater: update::windows::Updater,
+    #[cfg(windows)]
+    offer_update: bool,
     pub font_faces: Option<LoadedFonts>,
     pub font_families: Option<Vec<String>>,
     pub font_error: bool,
@@ -129,6 +133,10 @@ impl EnvelistApp {
             color_inputs: BTreeMap::new(),
             update_status: UpdateStatus::Idle,
             update_rx: None,
+            #[cfg(windows)]
+            updater: update::windows::Updater::default(),
+            #[cfg(windows)]
+            offer_update: false,
             font_faces: None,
             font_families: None,
             font_error: false,
@@ -385,9 +393,31 @@ impl EnvelistApp {
     /// Starts the GitHub release check on a worker thread; the result is picked
     /// up by `poll_updates` on a later frame.
     pub(crate) fn check_for_updates(&mut self, ctx: &Context) {
-        if matches!(self.update_status, UpdateStatus::Checking) {
+        if self.updates_busy() {
             return;
         }
+        #[cfg(windows)]
+        {
+            self.offer_update = false;
+        }
+        self.start_update_check(ctx);
+    }
+
+    pub(crate) fn updates_busy(&self) -> bool {
+        let checking = matches!(self.update_status, UpdateStatus::Checking);
+        #[cfg(windows)]
+        {
+            checking || self.updater.is_busy()
+        }
+        #[cfg(not(windows))]
+        {
+            checking
+        }
+    }
+
+    fn start_update_check(&mut self, ctx: &Context) {
+        #[cfg(windows)]
+        self.updater.clear_failure();
         let (tx, rx) = std::sync::mpsc::channel();
         self.update_rx = Some(rx);
         self.update_status = UpdateStatus::Checking;
@@ -400,21 +430,124 @@ impl EnvelistApp {
         });
     }
 
-    fn poll_updates(&mut self) {
-        let Some(rx) = &self.update_rx else {
+    #[cfg(windows)]
+    pub(crate) fn check_for_update_and_offer(&mut self, ctx: &Context) {
+        if self.updates_busy() {
+            return;
+        }
+        self.offer_update = true;
+        self.start_update_check(ctx);
+    }
+
+    fn poll_updates(&mut self, _ctx: &Context) {
+        let mut finished = None;
+        if let Some(rx) = &self.update_rx {
+            match rx.try_recv() {
+                Ok(status) => finished = Some(status),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    finished = Some(UpdateStatus::Failed(
+                        "the update check stopped unexpectedly".to_owned(),
+                    ));
+                }
+            }
+        }
+        if let Some(status) = finished {
+            self.update_status = status;
+            self.update_rx = None;
+            #[cfg(windows)]
+            self.handle_update_check(_ctx);
+        }
+        #[cfg(windows)]
+        self.poll_update_download(_ctx);
+    }
+
+    /// The `Update Envelist…` button asks for a fresh check before offering
+    /// anything. This runs only after that check returns and the user has
+    /// explicitly chosen to start the download.
+    #[cfg(windows)]
+    fn handle_update_check(&mut self, ctx: &Context) {
+        if !self.offer_update {
+            return;
+        }
+        self.offer_update = false;
+        let UpdateStatus::Available {
+            version,
+            windows_x64,
+            ..
+        } = self.update_status.clone()
+        else {
             return;
         };
-        match rx.try_recv() {
-            Ok(status) => {
-                self.update_status = status;
-                self.update_rx = None;
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.update_status =
-                    UpdateStatus::Failed("the update check stopped unexpectedly".to_owned());
-                self.update_rx = None;
-            }
+        let Some(asset) = windows_x64 else {
+            self.updater.fail(
+                "This release does not include the standalone Windows x64 executable needed for an in-app update. Use the release page instead.",
+            );
+            return;
+        };
+        if asset.sha256.is_none() {
+            self.updater.fail(
+                "This release does not publish the SHA-256 digest needed to verify an in-app update. Use the release page instead.",
+            );
+            return;
+        }
+
+        let description = format!(
+            "Envelist {version} is available for Windows x64 ({:.1} MB). You have {}.\n\nClick OK to download it. Nothing will be installed until you confirm again after the download.",
+            asset.size as f64 / (1024.0 * 1024.0),
+            update::current_version()
+        );
+        let confirmed = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Info)
+            .set_title(format!("Download Envelist {version}?"))
+            .set_description(description)
+            .set_buttons(rfd::MessageButtons::OkCancel)
+            .show()
+            == rfd::MessageDialogResult::Ok;
+        if confirmed {
+            self.updater.start_download(&version, &asset, ctx);
+        }
+    }
+
+    /// A verified download is still only a staged file. Installing it needs a
+    /// second confirmation, and cancelling here leaves it ready in Preferences.
+    #[cfg(windows)]
+    fn poll_update_download(&mut self, ctx: &Context) {
+        let Some(update::windows::Notice::DownloadFinished { version }) = self.updater.poll()
+        else {
+            return;
+        };
+        let description = format!(
+            "The update was downloaded and its SHA-256 checksum matches the GitHub release.\n\nClick OK to restart Envelist and replace version {} with {version}. Your notes, settings and database stay where they are.\n\nClick Cancel to keep the update ready in Preferences for now. It will not install automatically.",
+            update::current_version()
+        );
+        let confirmed = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Info)
+            .set_title(format!("Restart and install Envelist {version}?"))
+            .set_description(description)
+            .set_buttons(rfd::MessageButtons::OkCancel)
+            .show()
+            == rfd::MessageDialogResult::Ok;
+        if confirmed {
+            self.begin_install_update(ctx);
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn install_downloaded_update(&mut self, ctx: &Context) {
+        self.begin_install_update(ctx);
+    }
+
+    #[cfg(windows)]
+    fn begin_install_update(&mut self, ctx: &Context) {
+        if let Err(err) = self.save_settings_now() {
+            self.updater.set_install_error(format!(
+                "Could not save Envelist's settings before restarting: {err}. The current version was not changed."
+            ));
+            return;
+        }
+        if self.updater.start_install().is_ok() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
@@ -699,7 +832,7 @@ impl eframe::App for EnvelistApp {
             self.apply_theme(&ctx);
         }
         self.expire(&ctx);
-        self.poll_updates();
+        self.poll_updates(&ctx);
         self.track_window(&ctx);
         self.flush_settings();
         self.shortcuts(&ctx);

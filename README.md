@@ -6,8 +6,8 @@ small report on what you finished.
 
 Rust + [`eframe`/`egui`](https://github.com/emilk/egui), one native window that
 opens at 1000×680 and resizes down to 720×480. Dark theme only. No accounts and
-no built-in sync; the only network request is the update check you run from
-Preferences.
+no built-in sync. Envelist talks to GitHub only when you ask it to check for or
+download an update from Preferences.
 
 | Todo | Notes |
 |---|---|
@@ -25,6 +25,7 @@ Grab the build for your platform from the
 | Platform | Asset | How to run |
 |---|---|---|
 | Windows 10/11 (x64) | `envelist-<version>-windows-x64.zip` | Unzip, run `envelist.exe`. No installer, no admin rights. |
+| Windows 10/11 (x64) | `envelist-<version>-windows-x64.exe` | The standalone executable used by the in-app updater. It is the same `envelist.exe` without the README. |
 | Linux (x86_64) | `envelist-<version>-linux-x86_64.AppImage` | `chmod +x` and run. |
 | Linux (x86_64) | `envelist-<version>-linux-x86_64.tar.gz` | Binary + README; uses your system's X11/Wayland and GL libraries. |
 | macOS 11+ | `envelist-<version>-macos-universal.zip` | `Envelist.app`, universal (Apple Silicon + Intel). |
@@ -134,8 +135,14 @@ Hovering any row reveals its actions: restore (Archived), edit, copy and delete.
 - **Placement** — *Center on this screen*, plus automatic restore of the last
   size and position.
 - **Updates** — *Check for updates* asks the public GitHub releases API for the
-  latest published release. If it is newer, the release page opens in your
-  browser; nothing downloads or installs on its own.
+  latest published release and offers its release page. On Windows x64 there is
+  also an **Update Envelist…** button. It checks for a newer release, then asks
+  whether to download it. Once its SHA-256 digest matches the published
+  release, it asks separately whether to restart Envelist and replace the
+  current executable. Cancelling either prompt changes nothing; a downloaded
+  update that has not been installed is kept only in Preferences until
+  Envelist closes or you choose **Discard download**. The JSON database and
+  settings are never replaced. This button is not shown on Linux or macOS.
 - **Rail** — the collapse button above the gear toggles icons-only mode; the
   setting is remembered.
 
@@ -189,7 +196,7 @@ Writes are atomic (temp file + rename) after every change. Keeping the file in
 Documents means whatever backs that folder up — including OneDrive or iCloud
 Drive — also backs up your entries. macOS asks once for permission to access
 Documents. The app has no built-in sync and only touches the network when you
-ask it to check GitHub for a newer release.
+ask it to check GitHub for a newer release or download one.
 
 The file is plain JSON, so it is easy to inspect, back up, or hand-edit:
 
@@ -323,7 +330,9 @@ build never reads it.
 2. Commit, then tag `v<version>` and push the tag.
 3. [`.github/workflows/release.yml`](.github/workflows/release.yml) builds
    Windows, Linux and macOS on native runners and opens a **draft** release with
-   all four assets. Review it, edit the notes, publish.
+   all five assets. Review it, edit the notes, publish. Keep the standalone
+   Windows `.exe` asset: in-app updates on Windows use it and GitHub's SHA-256
+   digest for that asset.
 
 The workflow refuses a tag that does not match the Cargo version. Running it
 manually (`workflow_dispatch`) builds everything without creating a release.

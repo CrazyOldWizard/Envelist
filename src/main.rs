@@ -16,6 +16,13 @@ mod update;
 use crate::theme::{MIN_H, MIN_W};
 
 fn main() -> eframe::Result<()> {
+    #[cfg(windows)]
+    if update::windows::run_helper_if_requested() {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    update::windows::cleanup_old_helpers();
+
     let settings = settings::Settings::load();
 
     let mut viewport = egui::ViewportBuilder::default()

@@ -418,16 +418,21 @@ fn updates(app: &mut EnvelistApp, ui: &mut Ui) {
         ui.horizontal(|ui| {
             field_label(ui, "Latest release");
             let checking = app.update_status == UpdateStatus::Checking;
+            let busy = app.updates_busy();
             let label = if checking {
                 "Checking…"
             } else {
                 "Check for updates"
             };
+            if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+                app.check_for_updates(ui.ctx());
+            }
+            #[cfg(windows)]
             if ui
-                .add_enabled(!checking, egui::Button::new(label))
+                .add_enabled(!busy, egui::Button::new("Update Envelist…"))
                 .clicked()
             {
-                app.check_for_updates(ui.ctx());
+                app.check_for_update_and_offer(ui.ctx());
             }
         });
         ui.add_space(space::S4);
@@ -438,7 +443,7 @@ fn updates(app: &mut EnvelistApp, ui: &mut Ui) {
             ),
             UpdateStatus::Checking => caption(ui, "Contacting GitHub…"),
             UpdateStatus::UpToDate => caption(ui, "You are on the latest release."),
-            UpdateStatus::Available { version, url } => {
+            UpdateStatus::Available { version, url, .. } => {
                 caption(ui, &format!("Version {version} is available."));
                 ui.add_space(space::S8);
                 if ui.button("Open the release page").clicked() {
@@ -449,7 +454,92 @@ fn updates(app: &mut EnvelistApp, ui: &mut Ui) {
                 caption(ui, &format!("Could not check for updates: {err}"));
             }
         }
+        #[cfg(windows)]
+        update_download_status(app, ui);
     });
+}
+
+/// The Windows-only download and restart controls. The `Update Envelist…`
+/// button is not shown on other platforms, where the download formats and
+/// replacement rules differ and are still handled on the release page.
+#[cfg(windows)]
+fn update_download_status(app: &mut EnvelistApp, ui: &mut Ui) {
+    use crate::update::windows::State;
+
+    let state = app.updater.state().clone();
+    match state {
+        State::Idle | State::Installing => {
+            if matches!(app.updater.state(), State::Installing) {
+                ui.add_space(space::S8);
+                caption(
+                    ui,
+                    "Closing Envelist, replacing the executable and reopening it…",
+                );
+            }
+        }
+        State::Failed(err) => {
+            ui.add_space(space::S8);
+            caption(ui, &format!("Could not update Envelist: {err}"));
+        }
+        State::Downloading {
+            version,
+            received,
+            total,
+        } => {
+            ui.add_space(space::S8);
+            caption(
+                ui,
+                &format!(
+                    "Downloading Envelist {version}: {:.1} of {:.1} MB.",
+                    received as f64 / (1024.0 * 1024.0),
+                    total as f64 / (1024.0 * 1024.0)
+                ),
+            );
+            ui.add_space(space::S4);
+            let fraction = received as f32 / total.max(1) as f32;
+            ui.add(
+                egui::ProgressBar::new(fraction)
+                    .show_percentage()
+                    .desired_width(ui.available_width().min(420.0)),
+            );
+            ui.add_space(space::S4);
+            if ui.button("Cancel download").clicked() {
+                app.updater.cancel_download();
+            }
+        }
+        State::Cancelling { .. } => {
+            ui.add_space(space::S8);
+            caption(
+                ui,
+                "Cancelling the download. The current version has not been changed.",
+            );
+        }
+        State::Ready {
+            version,
+            install_error,
+        } => {
+            ui.add_space(space::S8);
+            caption(
+                ui,
+                &format!(
+                    "Envelist {version} is downloaded and verified. The current version has not been changed yet."
+                ),
+            );
+            if let Some(err) = install_error {
+                ui.add_space(space::S4);
+                caption(ui, &format!("The installer could not start: {err}"));
+            }
+            ui.add_space(space::S8);
+            ui.horizontal(|ui| {
+                if ui.button("Restart and install").clicked() {
+                    app.install_downloaded_update(ui.ctx());
+                }
+                if ui.button("Discard download").clicked() {
+                    app.updater.discard();
+                }
+            });
+        }
+    }
 }
 
 fn colors(app: &mut EnvelistApp, ui: &mut Ui) {
