@@ -1,12 +1,13 @@
 //! App state, keyboard map, rail-derived copy and route dispatch.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 use egui::{Context, Key, Rect, pos2, vec2};
 
-use crate::model::{Kind, Store};
+use crate::model::{Kind, Store, SwitchOutcome};
 use crate::reports::{Period, Report};
 use crate::route::Route;
 use crate::settings::{self, Settings, WindowState};
@@ -79,6 +80,10 @@ pub struct EnvelistApp {
     pub settings_dirty: bool,
     pub last_settings_save: Instant,
     pub theme_dirty: bool,
+    /// Why the last attempt to change the database folder was refused.
+    pub data_error: Option<String>,
+    /// What the last successful database-folder change did.
+    pub data_notice: Option<String>,
     pub color_inputs: BTreeMap<String, ColorInputs>,
     pub update_status: UpdateStatus,
     update_rx: Option<std::sync::mpsc::Receiver<UpdateStatus>>,
@@ -93,9 +98,11 @@ pub struct EnvelistApp {
 impl EnvelistApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
+        let settings = Settings::load();
+        let store = Store::load_for(settings.data_dir.as_deref());
         let mut app = Self {
             route: Route::Todo,
-            store: Store::load(),
+            store,
             composer: String::new(),
             focus_composer: false,
             tick_linger: None,
@@ -109,7 +116,7 @@ impl EnvelistApp {
             period: Period::Last7Days,
             report_run_at: None,
             text_focused: false,
-            settings: Settings::load(),
+            settings,
             show_preferences: false,
             show_search: false,
             focus_search_field: false,
@@ -117,6 +124,8 @@ impl EnvelistApp {
             settings_dirty: false,
             last_settings_save: Instant::now(),
             theme_dirty: true,
+            data_error: None,
+            data_notice: None,
             color_inputs: BTreeMap::new(),
             update_status: UpdateStatus::Idle,
             update_rx: None,
@@ -211,6 +220,123 @@ impl EnvelistApp {
             self.settings_dirty = false;
             self.last_settings_save = Instant::now();
         }
+    }
+
+    /// Saves preferences immediately and keeps the debounce state in sync, so
+    /// a folder change is on disk before the database can move on without it.
+    fn save_settings_now(&mut self) -> std::io::Result<()> {
+        match self.settings.save_checked() {
+            Ok(()) => {
+                self.settings_dirty = false;
+                self.last_settings_save = Instant::now();
+                Ok(())
+            }
+            Err(err) => {
+                self.settings_dirty = true;
+                Err(err)
+            }
+        }
+    }
+
+    /// Opens a native folder picker and, if a folder is chosen, makes it the
+    /// database folder.
+    pub(crate) fn choose_data_folder(&mut self) {
+        if crate::model::env_data_dir().is_some() {
+            return;
+        }
+        let mut dialog = rfd::FileDialog::new().set_title("Choose a folder for envelist.json");
+        if let Some(current_dir) = self.store.path().parent() {
+            dialog = dialog.set_directory(current_dir);
+        }
+        if let Some(folder) = dialog.pick_folder() {
+            self.set_data_dir(Some(folder));
+        }
+    }
+
+    /// Returns to the automatic Documents folder. As with choosing a folder,
+    /// an existing database there is opened and a missing one is created from
+    /// the current entries.
+    pub(crate) fn use_default_data_folder(&mut self) {
+        if crate::model::env_data_dir().is_some() {
+            return;
+        }
+        self.set_data_dir(None);
+    }
+
+    fn set_data_dir(&mut self, preferred: Option<PathBuf>) {
+        self.data_error = None;
+        self.data_notice = None;
+        let new_path = crate::model::data_path_for(preferred.as_deref());
+
+        if new_path == self.store.path() {
+            // Picking the default folder does not need to be stored as an
+            // explicit override; normalize it back to "automatic".
+            let preferred = if new_path == crate::model::default_data_path() {
+                None
+            } else {
+                preferred
+            };
+            if self.settings.data_dir != preferred {
+                self.settings.data_dir = preferred;
+                if let Err(err) = self.save_settings_now() {
+                    self.data_error = Some(format!("Cannot save preferences: {err}"));
+                }
+            }
+            return;
+        }
+
+        if new_path.is_file() {
+            let description = format!(
+                "{}\n\nalready exists. Envelist will open that file instead of copying your current entries, and leave the current database at\n{}\n\nin place. If it is a valid Envelist database, its entries will replace the ones shown now.",
+                new_path.display(),
+                self.store.path().display()
+            );
+            let confirmed = rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Info)
+                .set_title("Open existing database?")
+                .set_description(description)
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show()
+                == rfd::MessageDialogResult::Ok;
+            if !confirmed {
+                return;
+            }
+        }
+
+        let outcome = match self.store.switch_to(new_path) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.data_error = Some(err);
+                return;
+            }
+        };
+
+        self.settings.data_dir = preferred;
+        if let Err(err) = self.save_settings_now() {
+            self.data_error = Some(format!(
+                "The database was switched, but the folder preference could not be saved: {err}"
+            ));
+        }
+
+        // The old list may be gone; never keep transient row state pointing at it.
+        self.editing = None;
+        self.confirming = None;
+        self.hovered_row = None;
+        self.tick_linger = None;
+        self.last_tick = None;
+        self.data_notice = Some(match outcome {
+            SwitchOutcome::OpenedExisting => {
+                "Opened the existing database in the new folder.".to_owned()
+            }
+            SwitchOutcome::CreatedFromCurrent => {
+                let count = self.store.entries().len();
+                let noun = if count == 1 { "entry" } else { "entries" };
+                format!(
+                    "Copied {count} {noun} into the new folder. The old file was left in place."
+                )
+            }
+            SwitchOutcome::SameFile => "That folder is already in use.".to_owned(),
+        });
     }
 
     pub(crate) fn navigate(&mut self, route: Route) {

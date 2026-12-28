@@ -68,7 +68,7 @@ impl Entry {
         self.kind.is_todo() && self.done
     }
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Document {
     #[serde(default = "document_version")]
     version: u32,
@@ -95,9 +95,24 @@ pub struct Store {
     last_error: Option<String>,
 }
 
+/// What happened when the user pointed Envelist at another database folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchOutcome {
+    /// The chosen folder already resolves to the file in use.
+    SameFile,
+    /// An existing Envelist database in the chosen folder was opened.
+    OpenedExisting,
+    /// The folder had no database, so the current entries were copied there.
+    CreatedFromCurrent,
+}
+
 impl Store {
-    pub fn load() -> Self {
-        let path = data_path();
+    /// Opens the database for `data_dir`, or the default location when `None`.
+    pub fn load_for(data_dir: Option<&Path>) -> Self {
+        Self::load_at(data_path_for(data_dir))
+    }
+
+    pub fn load_at(path: PathBuf) -> Self {
         let mut store = Self {
             doc: load_document(&path),
             path,
@@ -105,6 +120,59 @@ impl Store {
         };
         store.sort();
         store
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Changes which JSON file the store uses.
+    ///
+    /// If the destination already exists it is opened only when it looks like
+    /// an Envelist database; the current entries and the existing file are
+    /// left untouched on any failure. If it does not exist, the current
+    /// entries are written there first, then the store switches to it. The old
+    /// file is never deleted, so changing folders is reversible.
+    pub fn switch_to(&mut self, new_path: PathBuf) -> Result<SwitchOutcome, String> {
+        if new_path == self.path {
+            return Ok(SwitchOutcome::SameFile);
+        }
+
+        match fs::read_to_string(&new_path) {
+            Ok(raw) => {
+                let mut doc = parse_existing_document(&raw).map_err(|reason| {
+                    format!(
+                        "{} cannot be used as the database: {reason}",
+                        new_path.display()
+                    )
+                })?;
+                sort_document(&mut doc);
+                self.doc = doc;
+                self.path = new_path;
+                self.last_error = None;
+                Ok(SwitchOutcome::OpenedExisting)
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let mut doc = self.doc.clone();
+                doc.version = document_version();
+                write_document(&new_path, &doc).map_err(|err| {
+                    format!(
+                        "cannot create {}: {err}; the database is still at {}",
+                        new_path.display(),
+                        self.path.display()
+                    )
+                })?;
+                self.doc = doc;
+                self.path = new_path;
+                self.last_error = None;
+                Ok(SwitchOutcome::CreatedFromCurrent)
+            }
+            Err(err) => Err(format!(
+                "cannot open {}: {err}; the database is still at {}",
+                new_path.display(),
+                self.path.display()
+            )),
+        }
     }
 
     pub fn last_error(&self) -> Option<&str> {
@@ -199,9 +267,7 @@ impl Store {
     }
 
     fn sort(&mut self) {
-        self.doc
-            .entries
-            .sort_by_key(|entry| std::cmp::Reverse(entry.created_at));
+        sort_document(&mut self.doc);
     }
 
     fn save(&mut self) {
@@ -215,15 +281,24 @@ impl Store {
     }
 
     fn write(&mut self) -> io::Result<()> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         self.doc.version = document_version();
-        let json = serde_json::to_string_pretty(&self.doc).map_err(io::Error::other)?;
-        let temp = self.path.with_extension("json.tmp");
-        fs::write(&temp, json.as_bytes())?;
-        fs::rename(&temp, &self.path)
+        write_document(&self.path, &self.doc)
     }
+}
+
+fn sort_document(doc: &mut Document) {
+    doc.entries
+        .sort_by_key(|entry| std::cmp::Reverse(entry.created_at));
+}
+
+fn write_document(path: &Path, doc: &Document) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(doc).map_err(io::Error::other)?;
+    let temp = path.with_extension("json.tmp");
+    fs::write(&temp, json.as_bytes())?;
+    fs::rename(&temp, path)
 }
 
 fn load_document(path: &Path) -> Document {
@@ -237,6 +312,23 @@ fn load_document(path: &Path) -> Document {
     }
 }
 
+/// Checks that a file we are about to adopt really is an Envelist database.
+/// The lenient startup loader accepts an object with no `entries`; a file
+/// chosen in Preferences must have the entries list so a stray JSON file in a
+/// synced folder is never mistaken for the database and then overwritten.
+fn parse_existing_document(raw: &str) -> Result<Document, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(raw).map_err(|err| format!("not valid JSON ({err})"))?;
+    let has_entries = value
+        .as_object()
+        .and_then(|object| object.get("entries"))
+        .is_some_and(serde_json::Value::is_array);
+    if !has_entries {
+        return Err("the JSON has no \"entries\" list".to_owned());
+    }
+    serde_json::from_value::<Document>(value).map_err(|err| format!("invalid entry data ({err})"))
+}
+
 fn parse_document(raw: &str, path: &Path) -> Document {
     match serde_json::from_str::<Document>(raw) {
         Ok(doc) => doc,
@@ -247,13 +339,38 @@ fn parse_document(raw: &str, path: &Path) -> Document {
     }
 }
 
-pub fn data_path() -> PathBuf {
-    // Tests and portable setups can point the store elsewhere; nothing else in
-    // the app reads this variable.
-    if let Some(dir) = std::env::var_os("ENVELIST_DATA_DIR") {
-        return PathBuf::from(dir).join("envelist.json");
+/// Name of the JSON file inside the chosen data folder.
+pub const DATABASE_FILE: &str = "envelist.json";
+
+/// The folder from `ENVELIST_DATA_DIR`, if set. It deliberately overrides the
+/// preference so portable setups and tests keep their explicit location.
+pub fn env_data_dir() -> Option<PathBuf> {
+    std::env::var_os("ENVELIST_DATA_DIR").map(PathBuf::from)
+}
+
+/// Resolves the database file: explicit environment override, then the saved
+/// preference, then the default Documents folder.
+pub fn data_path_for(preferred_dir: Option<&Path>) -> PathBuf {
+    resolve_data_path(env_data_dir(), preferred_dir, default_data_path())
+}
+
+fn resolve_data_path(
+    env_dir: Option<PathBuf>,
+    preferred_dir: Option<&Path>,
+    default_path: PathBuf,
+) -> PathBuf {
+    if let Some(dir) = env_dir {
+        return dir.join(DATABASE_FILE);
     }
-    store_dir(dirs::document_dir(), dirs::data_dir()).join("envelist.json")
+    if let Some(dir) = preferred_dir.filter(|dir| !dir.as_os_str().is_empty()) {
+        return dir.join(DATABASE_FILE);
+    }
+    default_path
+}
+
+/// The default database file, ignoring both the preference and the environment.
+pub fn default_data_path() -> PathBuf {
+    store_dir(dirs::document_dir(), dirs::data_dir()).join(DATABASE_FILE)
 }
 
 /// Notes live in the user's Documents folder so they are easy to find and get
@@ -312,10 +429,31 @@ mod tests {
         // SAFETY: single-threaded test that restores the variable immediately.
         unsafe { std::env::set_var("ENVELIST_DATA_DIR", "C:/tmp/envelist-test") };
         assert_eq!(
-            data_path(),
+            data_path_for(None),
             PathBuf::from("C:/tmp/envelist-test").join("envelist.json")
         );
         unsafe { std::env::remove_var("ENVELIST_DATA_DIR") };
+    }
+
+    #[test]
+    fn path_precedence_is_env_then_preference_then_default() {
+        let default = PathBuf::from("C:/Users/x/Documents/Envelist/envelist.json");
+        let preferred = PathBuf::from("C:/Users/x/Dropbox/Envelist");
+        let env = PathBuf::from("C:/tmp/envelist-portable");
+
+        assert_eq!(resolve_data_path(None, None, default.clone()), default);
+        assert_eq!(
+            resolve_data_path(None, Some(Path::new("")), default.clone()),
+            default
+        );
+        assert_eq!(
+            resolve_data_path(None, Some(&preferred), default.clone()),
+            preferred.join(DATABASE_FILE)
+        );
+        assert_eq!(
+            resolve_data_path(Some(env.clone()), Some(&preferred), default),
+            env.join(DATABASE_FILE)
+        );
     }
 
     #[test]
@@ -453,5 +591,144 @@ mod tests {
         assert!(find(&reloaded, &keep).done);
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn switching_to_an_empty_folder_copies_the_current_entries() {
+        let old_dir = scratch_dir("switch-old");
+        let new_dir = scratch_dir("switch-new");
+        let old_path = old_dir.join(DATABASE_FILE);
+        let new_path = new_dir.join(DATABASE_FILE);
+        let mut store = store_at(&old_path);
+        let id = store.add(Kind::Todo, "Take me along").unwrap();
+        let old_raw = fs::read_to_string(&old_path).unwrap();
+
+        assert_eq!(
+            store.switch_to(new_path.clone()).unwrap(),
+            SwitchOutcome::CreatedFromCurrent
+        );
+        assert_eq!(store.path(), new_path);
+        assert_eq!(store.entries().len(), 1);
+        assert_eq!(find(&store, &id).text, "Take me along");
+        assert!(new_path.is_file());
+        // The old database stays behind as a backup.
+        assert_eq!(fs::read_to_string(&old_path).unwrap(), old_raw);
+
+        store.add(Kind::Note, "Saved in the new folder").unwrap();
+        let old_raw = fs::read_to_string(&old_path).unwrap();
+        let new_raw = fs::read_to_string(&new_path).unwrap();
+        assert!(!old_raw.contains("Saved in the new folder"));
+        assert!(new_raw.contains("Saved in the new folder"));
+        assert!(new_raw.contains("Take me along"));
+
+        let _ = fs::remove_dir_all(old_dir);
+        let _ = fs::remove_dir_all(new_dir);
+    }
+
+    #[test]
+    fn switching_to_an_existing_database_opens_it_without_touching_either_file() {
+        let old_dir = scratch_dir("switch-existing-old");
+        let new_dir = scratch_dir("switch-existing-new");
+        let old_path = old_dir.join(DATABASE_FILE);
+        let new_path = new_dir.join(DATABASE_FILE);
+
+        let mut existing = store_at(&new_path);
+        let kept = existing
+            .add(Kind::Note, "Already in the sync folder")
+            .unwrap();
+        let new_raw = fs::read_to_string(&new_path).unwrap();
+
+        let mut store = store_at(&old_path);
+        let local = store.add(Kind::Todo, "Only in the current file").unwrap();
+        let old_raw = fs::read_to_string(&old_path).unwrap();
+
+        assert_eq!(
+            store.switch_to(new_path.clone()).unwrap(),
+            SwitchOutcome::OpenedExisting
+        );
+        assert_eq!(store.path(), new_path);
+        assert_eq!(store.entries().len(), 1);
+        assert_eq!(find(&store, &kept).text, "Already in the sync folder");
+        assert!(store.entries().iter().all(|entry| entry.id != local));
+        assert_eq!(fs::read_to_string(&old_path).unwrap(), old_raw);
+        assert_eq!(fs::read_to_string(&new_path).unwrap(), new_raw);
+
+        assert_eq!(
+            store.switch_to(new_path.clone()).unwrap(),
+            SwitchOutcome::SameFile
+        );
+        let _ = fs::remove_dir_all(old_dir);
+        let _ = fs::remove_dir_all(new_dir);
+    }
+
+    #[test]
+    fn switching_never_overwrites_a_file_that_is_not_an_envelist_database() {
+        for contents in [
+            r#"{"hello": "world"}"#,
+            r#"{"entries": "not a list"}"#,
+            "{not json",
+        ] {
+            let old_dir = scratch_dir("switch-invalid-old");
+            let new_dir = scratch_dir("switch-invalid-new");
+            let old_path = old_dir.join(DATABASE_FILE);
+            let new_path = new_dir.join(DATABASE_FILE);
+            let mut store = store_at(&old_path);
+            let id = store.add(Kind::Todo, "Still here").unwrap();
+            fs::write(&new_path, contents).unwrap();
+
+            let err = store.switch_to(new_path.clone()).unwrap_err();
+            assert!(err.contains("cannot be used as the database"), "{err}");
+            assert_eq!(store.path(), old_path);
+            assert_eq!(store.entries().len(), 1);
+            assert_eq!(find(&store, &id).text, "Still here");
+            assert_eq!(fs::read_to_string(&new_path).unwrap(), contents);
+            assert!(
+                fs::read_to_string(&old_path)
+                    .unwrap()
+                    .contains("Still here")
+            );
+
+            let _ = fs::remove_dir_all(old_dir);
+            let _ = fs::remove_dir_all(new_dir);
+        }
+    }
+
+    #[test]
+    fn a_failed_switch_keeps_the_current_database() {
+        let old_dir = scratch_dir("switch-fail-old");
+        let new_dir = scratch_dir("switch-fail-new");
+        let old_path = old_dir.join(DATABASE_FILE);
+        let blocker = new_dir.join("not-a-folder");
+        fs::write(&blocker, "blocker").unwrap();
+        let new_path = blocker.join(DATABASE_FILE);
+
+        let mut store = store_at(&old_path);
+        let id = store.add(Kind::Note, "Safe where it is").unwrap();
+        let err = store.switch_to(new_path).unwrap_err();
+        assert!(err.contains("the database is still at"), "{err}");
+        assert_eq!(store.path(), old_path);
+        assert_eq!(find(&store, &id).text, "Safe where it is");
+        assert!(
+            fs::read_to_string(&old_path)
+                .unwrap()
+                .contains("Safe where it is")
+        );
+
+        let _ = fs::remove_dir_all(old_dir);
+        let _ = fs::remove_dir_all(new_dir);
+    }
+
+    #[test]
+    fn load_at_reads_the_file_it_is_given() {
+        let dir = scratch_dir("load-at");
+        let path = dir.join("custom-name.json");
+        let mut store = store_at(&path);
+        let id = store.add(Kind::Note, "From a custom folder").unwrap();
+
+        let reloaded = Store::load_at(path);
+        assert_eq!(reloaded.entries().len(), 1);
+        assert_eq!(find(&reloaded, &id).text, "From a custom folder");
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

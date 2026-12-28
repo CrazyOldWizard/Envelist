@@ -6,7 +6,8 @@ small report on what you finished.
 
 Rust + [`eframe`/`egui`](https://github.com/emilk/egui), one native window that
 opens at 1000×680 and resizes down to 720×480. Dark theme only. No accounts and
-no sync; the only network request is the update check you run from Preferences.
+no built-in sync; the only network request is the update check you run from
+Preferences.
 
 | Todo | Notes |
 |---|---|
@@ -117,6 +118,12 @@ Hovering any row reveals its actions: restore (Archived), edit, copy and delete.
 - **Tick delay** — how long a ticked todo stays visible before leaving the list,
   from 0 to 5 seconds. At 0 it leaves immediately; `Ctrl+Z` still restores it
   for five seconds.
+- **Data folder** — shows the JSON file in use. *Change folder…* points Envelist
+  at another folder, for example one inside Dropbox, Google Drive or Syncthing;
+  *Use default folder* returns to `Documents/Envelist`. If the chosen folder
+  already contains `envelist.json`, that database is opened after a
+  confirmation. If it does not, the current entries are copied there first. The
+  previous file is never deleted.
 - **Colors** — every token in the theme can be overridden, with a live preview.
   Each token has editable **hex** and **rgb** fields next to its swatch, so a
   value can be typed as well as picked. Unset tokens keep the design value, and
@@ -158,15 +165,31 @@ On macOS the hints read `⌘` and `⌫`; the same bindings work on both platform
 home directory on macOS and Linux. If no Documents folder can be found it falls
 back to the platform's app-data directory.
 
+To use another folder, open **Preferences → Data → Change folder…**. Envelist
+always looks for `envelist.json` inside the chosen folder, and remembers the
+folder as `data_dir` in `settings.json`. A folder that already contains a
+database is opened (you are asked to confirm first); a folder without one gets
+a copy of the entries currently in the app. The old file is left in place, so
+you can switch back or delete it when you are ready.
+
+This makes manual syncing possible with any tool that syncs a folder: put the
+database folder inside Dropbox, Google Drive, Syncthing, or similar, and choose
+that same folder on each machine. Envelist itself does not talk to those
+services. Changes another machine makes to the file are only read when Envelist
+starts, so restart it after a sync arrives, and avoid editing on two machines at
+the same time (the last file written wins).
+
 Set `ENVELIST_DATA_DIR` to keep the store somewhere else (a portable setup, or a
 throwaway folder for testing); the app then reads and writes
-`$ENVELIST_DATA_DIR/envelist.json`.
+`$ENVELIST_DATA_DIR/envelist.json`. This environment variable overrides the Data
+folder preference for that launch, and the folder controls in Preferences are
+disabled while it is set.
 
 Writes are atomic (temp file + rename) after every change. Keeping the file in
 Documents means whatever backs that folder up — including OneDrive or iCloud
 Drive — also backs up your entries. macOS asks once for permission to access
-Documents. The app never syncs and only touches the network when you ask it to
-check GitHub for a newer release.
+Documents. The app has no built-in sync and only touches the network when you
+ask it to check GitHub for a newer release.
 
 The file is plain JSON, so it is easy to inspect, back up, or hand-edit:
 

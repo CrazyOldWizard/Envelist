@@ -41,6 +41,8 @@ pub fn screen(app: &mut EnvelistApp, ui: &mut Ui, content: Rect) {
             ui.add_space(space::S16);
             behavior(app, ui);
             ui.add_space(space::S16);
+            data(app, ui);
+            ui.add_space(space::S16);
             window_section(app, ui);
             ui.add_space(space::S16);
             updates(app, ui);
@@ -54,7 +56,7 @@ pub fn screen(app: &mut EnvelistApp, ui: &mut Ui, content: Rect) {
     chrome::bottom_hint(
         ui,
         content,
-        "Click a tab to go back · reset buttons undo everything here",
+        "Click a tab to go back · reset keeps your entries and database folder",
         app.store.last_error(),
     );
 }
@@ -258,6 +260,76 @@ fn behavior(app: &mut EnvelistApp, ui: &mut Ui) {
             ui,
             "How long a ticked todo stays visible before leaving the list. At 0 it leaves immediately; Ctrl+Z still restores it for five seconds.",
         );
+    });
+}
+
+fn data(app: &mut EnvelistApp, ui: &mut Ui) {
+    section(ui, "Data", "where the JSON database lives", |ui| {
+        let env_override = crate::model::env_data_dir().is_some();
+        let custom = app.settings.data_dir.is_some();
+        let path = app.store.path().display().to_string();
+
+        ui.horizontal(|ui| {
+            field_label(ui, "Database");
+            ui.vertical(|ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&path)
+                            .font(theme::mono(theme::code()))
+                            .color(theme::p().text),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(space::S8);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!env_override, egui::Button::new("Change folder…"))
+                        .clicked()
+                    {
+                        app.choose_data_folder();
+                    }
+                    if ui
+                        .add_enabled(
+                            !env_override && custom,
+                            egui::Button::new("Use default folder"),
+                        )
+                        .clicked()
+                    {
+                        app.use_default_data_folder();
+                    }
+                });
+            });
+        });
+        ui.add_space(space::S4);
+        if let Some(notice) = app.data_notice.clone() {
+            ui.label(
+                RichText::new(notice)
+                    .font(theme::regular(theme::summary()))
+                    .color(theme::p().text),
+            );
+            ui.add_space(space::S4);
+        }
+        if let Some(error) = app.data_error.clone() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(error)
+                        .font(theme::regular(theme::summary()))
+                        .color(theme::p().danger_text),
+                )
+                .wrap(),
+            );
+            ui.add_space(space::S4);
+        }
+        caption(
+            ui,
+            "To sync with Dropbox, Google Drive, Syncthing or another service, choose a folder inside its synced area; Envelist reads and writes envelist.json there. A folder that already has envelist.json is opened, while one without it gets a copy of your current entries. The old file is left in place.",
+        );
+        if env_override {
+            caption(
+                ui,
+                "ENVELIST_DATA_DIR is set for this launch and overrides the folder saved here.",
+            );
+        }
     });
 }
 
@@ -524,6 +596,10 @@ fn footer(app: &mut EnvelistApp, ui: &mut Ui) {
             app.theme_dirty = true;
             app.settings_dirty = true;
         }
+        caption(
+            ui,
+            "Reset restores appearance, window placement and rail settings. Your entries and their database folder are kept.",
+        );
     });
 }
 

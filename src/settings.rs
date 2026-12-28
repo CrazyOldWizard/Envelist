@@ -1,5 +1,6 @@
-//! User preferences: font, type size, colors, always-on-top and the last
-//! window geometry. Stored separately from the entries, in the OS config folder.
+//! User preferences: font, type size, colors, always-on-top, the database
+//! folder and the last window geometry. Stored separately from the entries, in
+//! the OS config folder.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -56,6 +57,9 @@ pub struct Settings {
     /// from an older build never drops a newer build's preferences.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
+    /// Folder that contains `envelist.json`. `None` uses the default Documents
+    /// folder. An empty hand-edited value is treated as unset.
+    pub data_dir: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -71,6 +75,7 @@ impl Default for Settings {
             window: None,
             rail_collapsed: false,
             extra: BTreeMap::new(),
+            data_dir: None,
         }
     }
 }
@@ -95,6 +100,12 @@ impl Settings {
         if let Err(err) = self.write() {
             eprintln!("envelist: cannot save preferences: {err}");
         }
+    }
+
+    /// Saves preferences and returns any error to the caller, for changes that
+    /// should be reported in the UI instead of only on stderr.
+    pub fn save_checked(&self) -> io::Result<()> {
+        self.write()
     }
 
     fn write(&self) -> io::Result<()> {
@@ -269,7 +280,8 @@ mod tests {
             "tick_linger_ms": 1200,
             "always_on_top": true,
             "window": {"x": 10.0, "y": 20.0, "w": 900.0, "h": 600.0},
-            "rail_collapsed": true
+            "rail_collapsed": true,
+            "data_dir": "C:/Users/test/Dropbox/Envelist"
         }"##;
         let settings: Settings = serde_json::from_str(raw).unwrap();
         assert_eq!(settings.font_family.as_deref(), Some("Cascadia Mono"));
@@ -280,6 +292,10 @@ mod tests {
         assert_eq!(settings.tick_linger_ms, 1200);
         assert!(settings.always_on_top);
         assert!(settings.rail_collapsed);
+        assert_eq!(
+            settings.data_dir,
+            Some(PathBuf::from("C:/Users/test/Dropbox/Envelist"))
+        );
         assert_eq!(
             settings.window,
             Some(WindowState {
@@ -301,6 +317,7 @@ mod tests {
         assert_eq!(reloaded.always_on_top, settings.always_on_top);
         assert_eq!(reloaded.window, settings.window);
         assert_eq!(reloaded.rail_collapsed, settings.rail_collapsed);
+        assert_eq!(reloaded.data_dir, settings.data_dir);
     }
 
     #[test]
@@ -330,6 +347,7 @@ mod tests {
         assert!(!settings.alternate_rows);
         assert_eq!(settings.tick_linger_ms, DEFAULT_TICK_LINGER_MS);
         assert!(!settings.always_on_top);
+        assert!(settings.data_dir.is_none());
     }
 
     #[test]
@@ -381,6 +399,7 @@ mod tests {
         settings.clock = Clock::TwentyFourHour;
         settings.alternate_rows = true;
         settings.tick_linger_ms = 1200;
+        settings.data_dir = Some(PathBuf::from("C:/Sync/Envelist"));
         settings.reset_look();
         assert!(settings.font_family.is_none());
         assert_eq!(settings.body_size, theme::DEFAULT_BODY);
@@ -388,6 +407,9 @@ mod tests {
         assert_eq!(settings.clock, Clock::TwelveHour);
         assert!(!settings.alternate_rows);
         assert_eq!(settings.tick_linger_ms, 1200);
+        // The database location is where the entries live, not a look setting;
+        // Reset all preferences must not silently switch away from it.
+        assert_eq!(settings.data_dir, Some(PathBuf::from("C:/Sync/Envelist")));
     }
 
     #[test]
