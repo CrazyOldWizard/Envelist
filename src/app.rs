@@ -462,7 +462,7 @@ impl EnvelistApp {
         self.poll_update_download(_ctx);
     }
 
-    /// The `Update Envelist…` button asks for a fresh check before offering
+    /// The `Update Envelist` button asks for a fresh check before offering
     /// anything. This runs only after that check returns and the user has
     /// explicitly chosen to start the download.
     #[cfg(windows)]

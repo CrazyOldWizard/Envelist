@@ -1,5 +1,6 @@
-//! Button component: Style (Primary · Secondary · Ghost) × State (Default ·
-//! Hover · Disabled). Hover is derived from the pointer, disabled from the API.
+//! Button component: Style (Primary · Secondary · Input · Ghost) × State
+//! (Default · Hover · Disabled). Hover is derived from the pointer, disabled
+//! from the API.
 
 use std::hash::Hash;
 
@@ -14,13 +15,16 @@ use crate::theme::{self, space};
 pub enum ButtonStyle {
     Primary,
     Secondary,
+    /// A secondary action on a form surface. Its resting fill matches an
+    /// editable field, so it stays visible beside inputs on cards.
+    Input,
     Ghost,
 }
 
 impl ButtonStyle {
     pub fn pad_x(self) -> f32 {
         match self {
-            ButtonStyle::Primary | ButtonStyle::Secondary => space::S16,
+            ButtonStyle::Primary | ButtonStyle::Secondary | ButtonStyle::Input => space::S16,
             ButtonStyle::Ghost => space::S12,
         }
     }
@@ -44,6 +48,11 @@ fn palette(style: ButtonStyle, enabled: bool, hovered: bool) -> (Color32, Stroke
             theme::hairline(theme::p().border),
             theme::p().text,
         ),
+        ButtonStyle::Input => (
+            theme::p().input,
+            theme::hairline(theme::p().border),
+            theme::p().text,
+        ),
         ButtonStyle::Ghost => (Color32::TRANSPARENT, Stroke::NONE, theme::p().text_muted),
     };
     if !enabled {
@@ -51,6 +60,11 @@ fn palette(style: ButtonStyle, enabled: bool, hovered: bool) -> (Color32, Stroke
             ButtonStyle::Primary => (theme::p().surface, Stroke::NONE, theme::p().text_subtle),
             ButtonStyle::Secondary => (
                 Color32::TRANSPARENT,
+                theme::hairline(theme::p().border),
+                theme::p().text_subtle,
+            ),
+            ButtonStyle::Input => (
+                theme::p().input,
                 theme::hairline(theme::p().border),
                 theme::p().text_subtle,
             ),
@@ -65,6 +79,11 @@ fn palette(style: ButtonStyle, enabled: bool, hovered: bool) -> (Color32, Stroke
                 theme::p().on_primary,
             ),
             ButtonStyle::Secondary => (
+                theme::p().hover,
+                theme::hairline(theme::p().border),
+                theme::p().text,
+            ),
+            ButtonStyle::Input => (
                 theme::p().hover,
                 theme::hairline(theme::p().border),
                 theme::p().text,
@@ -92,7 +111,12 @@ pub fn button(
             rect.height().max(theme::MIN_TARGET),
         ),
     );
-    let response = ui.interact(hit, ui.scope_id().with(id_salt), Sense::click());
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(hit, ui.scope_id().with(id_salt), sense);
     let hovered = enabled && response.hovered();
     let (fill, stroke, label_color) = palette(style, enabled, hovered);
 
@@ -120,5 +144,22 @@ pub fn button(
         response.on_hover_cursor(CursorIcon::PointingHand)
     } else {
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_buttons_match_the_input_fill() {
+        let (fill, _, _) = palette(ButtonStyle::Input, true, false);
+        assert_eq!(fill, theme::p().input);
+
+        let (disabled_fill, _, _) = palette(ButtonStyle::Input, false, false);
+        assert_eq!(disabled_fill, theme::p().input);
+
+        let (hovered_fill, _, _) = palette(ButtonStyle::Input, true, true);
+        assert_eq!(hovered_fill, theme::p().hover);
     }
 }

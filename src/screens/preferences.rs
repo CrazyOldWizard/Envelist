@@ -13,6 +13,23 @@ use crate::settings::Clock;
 use crate::theme::{self, space};
 use crate::update::Status as UpdateStatus;
 
+/// A standard Preferences action, sized like the app's other buttons and
+/// filled like the hex fields on the Colors card.
+fn action_button(ui: &mut Ui, label: &str, enabled: bool) -> bool {
+    let style = ButtonStyle::Input;
+    let width = button::hugging_width(ui, label, style);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, theme::FIELD_H), Sense::hover());
+    button::button(
+        ui,
+        ("preferences-action", label),
+        rect,
+        label,
+        style,
+        enabled,
+    )
+    .clicked()
+}
+
 pub fn screen(app: &mut EnvelistApp, ui: &mut Ui, content: Rect) {
     if app.font_families.is_none() {
         app.font_families = Some(crate::settings::system_families());
@@ -196,7 +213,7 @@ fn appearance(app: &mut EnvelistApp, ui: &mut Ui) {
                 let style = if active {
                     ButtonStyle::Primary
                 } else {
-                    ButtonStyle::Secondary
+                    ButtonStyle::Input
                 };
                 let width = button::hugging_width(ui, label, style);
                 let (rect, _) = ui.allocate_exact_size(vec2(width, theme::FIELD_H), Sense::hover());
@@ -282,19 +299,11 @@ fn data(app: &mut EnvelistApp, ui: &mut Ui) {
                 );
                 ui.add_space(space::S8);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!env_override, egui::Button::new("Change folder…"))
-                        .clicked()
-                    {
+                    if action_button(ui, "Change folder…", !env_override) {
                         app.choose_data_folder();
                     }
-                    if ui
-                        .add_enabled(
-                            !env_override && custom,
-                            egui::Button::new("Use default folder"),
-                        )
-                        .clicked()
-                    {
+                    ui.add_space(space::S8);
+                    if action_button(ui, "Use default folder", !env_override && custom) {
                         app.use_default_data_folder();
                     }
                 });
@@ -396,7 +405,7 @@ fn window_section(app: &mut EnvelistApp, ui: &mut Ui) {
         ui.add_space(space::S8);
         ui.horizontal(|ui| {
             field_label(ui, "Placement");
-            if ui.button("Center on this screen").clicked() {
+            if action_button(ui, "Center on this screen", true) {
                 let size = ui
                     .ctx()
                     .input(|i| i.viewport().inner_rect.map(|r| r.size()))
@@ -424,15 +433,15 @@ fn updates(app: &mut EnvelistApp, ui: &mut Ui) {
             } else {
                 "Check for updates"
             };
-            if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+            if action_button(ui, label, !busy) {
                 app.check_for_updates(ui.ctx());
             }
             #[cfg(windows)]
-            if ui
-                .add_enabled(!busy, egui::Button::new("Update Envelist…"))
-                .clicked()
             {
-                app.check_for_update_and_offer(ui.ctx());
+                ui.add_space(space::S8);
+                if action_button(ui, "Update Envelist", !busy) {
+                    app.check_for_update_and_offer(ui.ctx());
+                }
             }
         });
         ui.add_space(space::S4);
@@ -446,7 +455,7 @@ fn updates(app: &mut EnvelistApp, ui: &mut Ui) {
             UpdateStatus::Available { version, url, .. } => {
                 caption(ui, &format!("Version {version} is available."));
                 ui.add_space(space::S8);
-                if ui.button("Open the release page").clicked() {
+                if action_button(ui, "Open the release page", true) {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                 }
             }
@@ -459,7 +468,7 @@ fn updates(app: &mut EnvelistApp, ui: &mut Ui) {
     });
 }
 
-/// The Windows-only download and restart controls. The `Update Envelist…`
+/// The Windows-only download and restart controls. The `Update Envelist`
 /// button is not shown on other platforms, where the download formats and
 /// replacement rules differ and are still handled on the release page.
 #[cfg(windows)]
@@ -503,7 +512,7 @@ fn update_download_status(app: &mut EnvelistApp, ui: &mut Ui) {
                     .desired_width(ui.available_width().min(420.0)),
             );
             ui.add_space(space::S4);
-            if ui.button("Cancel download").clicked() {
+            if action_button(ui, "Cancel download", true) {
                 app.updater.cancel_download();
             }
         }
@@ -531,10 +540,11 @@ fn update_download_status(app: &mut EnvelistApp, ui: &mut Ui) {
             }
             ui.add_space(space::S8);
             ui.horizontal(|ui| {
-                if ui.button("Restart and install").clicked() {
+                if action_button(ui, "Restart and install", true) {
                     app.install_downloaded_update(ui.ctx());
                 }
-                if ui.button("Discard download").clicked() {
+                ui.add_space(space::S8);
+                if action_button(ui, "Discard download", true) {
                     app.updater.discard();
                 }
             });
@@ -557,7 +567,7 @@ fn colors(app: &mut EnvelistApp, ui: &mut Ui) {
             ui.add_space(space::S8);
         }
         ui.add_space(space::S8);
-        if ui.button("Reset colors").clicked() {
+        if action_button(ui, "Reset colors", true) {
             app.settings.colors.clear();
             app.theme_dirty = true;
             app.settings_dirty = true;
@@ -678,7 +688,7 @@ fn color_fields(app: &mut EnvelistApp, ui: &mut Ui, key: &str, current: Color32,
 
 fn footer(app: &mut EnvelistApp, ui: &mut Ui) {
     section(ui, "Reset", "put everything back", |ui| {
-        if ui.button("Reset all preferences").clicked() {
+        if action_button(ui, "Reset all preferences", true) {
             app.settings.reset_look();
             app.settings.window = None;
             app.settings.rail_collapsed = false;
@@ -697,7 +707,7 @@ fn footer(app: &mut EnvelistApp, ui: &mut Ui) {
 /// version sits at the very bottom just before it.
 fn done_button(app: &mut EnvelistApp, ui: &mut Ui, content: Rect) {
     let label = "Done";
-    let width = button::hugging_width(ui, label, ButtonStyle::Secondary);
+    let width = button::hugging_width(ui, label, ButtonStyle::Input);
     let rect = Rect::from_min_size(
         pos2(
             content.right() - theme::CONTENT_PAD_X - width,
@@ -728,7 +738,7 @@ fn done_button(app: &mut EnvelistApp, ui: &mut Ui, content: Rect) {
         "preferences-done",
         rect,
         label,
-        ButtonStyle::Secondary,
+        ButtonStyle::Input,
         true,
     )
     .clicked()

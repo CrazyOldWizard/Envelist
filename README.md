@@ -136,7 +136,7 @@ Hovering any row reveals its actions: restore (Archived), edit, copy and delete.
   size and position.
 - **Updates** — *Check for updates* asks the public GitHub releases API for the
   latest published release and offers its release page. On Windows x64 there is
-  also an **Update Envelist…** button. It checks for a newer release, then asks
+  also an **Update Envelist** button. It checks for a newer release, then asks
   whether to download it. Once its SHA-256 digest matches the published
   release, it asks separately whether to restart Envelist and replace the
   current executable. Cancelling either prompt changes nothing; a downloaded
