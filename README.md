@@ -139,10 +139,13 @@ Hovering any row reveals its actions: restore (Archived), edit, copy and delete.
   also an **Update Envelist** button. It checks for a newer release, then asks
   whether to download it. Once its SHA-256 digest matches the published
   release, it asks separately whether to restart Envelist and replace the
-  current executable. Cancelling either prompt changes nothing; a downloaded
-  update that has not been installed is kept only in Preferences until
-  Envelist closes or you choose **Discard download**. The JSON database and
-  settings are never replaced. This button is not shown on Linux or macOS.
+  current executable with `envelist.exe` in the same folder. If you started a
+  versioned standalone download, that copy is removed after the new
+  `envelist.exe` starts, so point shortcuts at `envelist.exe`. Cancelling
+  either prompt changes nothing; a downloaded update that has not been
+  installed is kept only in Preferences until Envelist closes or you choose
+  **Discard download**. The JSON database and settings are never replaced.
+  This button is not shown on Linux or macOS.
 - **Rail** — the collapse button above the gear toggles icons-only mode; the
   setting is remembered.
 

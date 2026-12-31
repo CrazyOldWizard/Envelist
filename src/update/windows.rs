@@ -6,7 +6,7 @@
 //! and starts it again. The user has to approve both the download and the
 //! restart.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
@@ -486,54 +486,108 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 fn launch_helper(executable: &Path) -> Result<(), String> {
-    let target = std::env::current_exe()
+    let running = std::env::current_exe()
         .map_err(|err| format!("Could not find the running Envelist executable: {err}"))?;
-    if !target.is_file() {
+    if !running.is_file() {
         return Err("The running Envelist executable could not be found.".to_owned());
     }
-    check_replaceable(&target)?;
+    let target = installed_executable_path(&running)?;
+    let separate_copy = target != running;
     if !executable.is_file() {
         return Err("The downloaded update is no longer available. Download it again.".to_owned());
     }
 
     let new_digest = sha256_file(executable)?;
-    let old_digest = sha256_file(&target)?;
     let root = update_root()?;
     let rollback_dir = root.join("rollback");
     fs::create_dir_all(&rollback_dir)
         .map_err(|err| format!("Could not prepare the update rollback copy: {err}"))?;
-    let rollback = rollback_dir.join(format!("envelist-{}.exe", current_version()));
-    fs::copy(&target, &rollback)
-        .map_err(|err| format!("Could not back up the current Envelist version: {err}"))?;
-    if !sha256_file(&rollback)?.eq_ignore_ascii_case(&old_digest) {
-        return Err("The backup of the current Envelist version did not verify.".to_owned());
+
+    // A versioned standalone download has no envelist.exe to update yet. Put
+    // one in place first, using the running copy as the previous version. If
+    // the helper cannot be started, remove the copy this attempt created.
+    let created_target = separate_copy && !target.exists();
+    if created_target {
+        let prepared = (|| -> Result<(), String> {
+            check_replaceable(&running)?;
+            fs::copy(&running, &target)
+                .map_err(|err| format!("Could not prepare the installed Envelist.exe: {err}"))?;
+            if sha256_file(&target)? != sha256_file(&running)? {
+                return Err("The prepared Envelist.exe did not verify.".to_owned());
+            }
+            Ok(())
+        })();
+        if let Err(err) = prepared {
+            let _ = fs::remove_file(&target);
+            return Err(err);
+        }
+    } else {
+        check_replaceable(&target)?;
     }
 
-    let helper = std::env::temp_dir().join(format!(
-        "{HELPER_PREFIX}{}-{}.exe",
-        process::id(),
-        unique_suffix()
-    ));
-    fs::copy(&target, &helper)
-        .map_err(|err| format!("Could not prepare the Envelist update helper: {err}"))?;
-    let mut command = Command::new(&helper);
-    command
-        .arg(HELPER_FLAG)
-        .arg(process::id().to_string())
-        .arg(&target)
-        .arg(executable)
-        .arg(&new_digest)
-        .arg(&old_digest)
-        .arg(&rollback)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW);
-    if let Err(err) = command.spawn() {
-        let _ = fs::remove_file(&helper);
-        return Err(format!("Could not start the Envelist update helper: {err}"));
+    let outcome = (|| -> Result<(), String> {
+        let old_digest = sha256_file(&target)?;
+        let rollback = rollback_dir.join(format!("envelist-{}.exe", current_version()));
+        fs::copy(&target, &rollback)
+            .map_err(|err| format!("Could not back up the current Envelist version: {err}"))?;
+        if !sha256_file(&rollback)?.eq_ignore_ascii_case(&old_digest) {
+            return Err("The backup of the current Envelist version did not verify.".to_owned());
+        }
+
+        let helper = std::env::temp_dir().join(format!(
+            "{HELPER_PREFIX}{}-{}.exe",
+            process::id(),
+            unique_suffix()
+        ));
+        // Run this version's helper code, even when an older envelist.exe is
+        // already beside the versioned copy that was started.
+        fs::copy(&running, &helper)
+            .map_err(|err| format!("Could not prepare the Envelist update helper: {err}"))?;
+        let mut command = Command::new(&helper);
+        command
+            .arg(HELPER_FLAG)
+            .arg(process::id().to_string())
+            .arg(&target)
+            .arg(executable)
+            .arg(&new_digest)
+            .arg(&old_digest)
+            .arg(&rollback)
+            .arg(if separate_copy {
+                running.as_os_str()
+            } else {
+                OsStr::new("")
+            })
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        if let Err(err) = command.spawn() {
+            let _ = fs::remove_file(&helper);
+            return Err(format!("Could not start the Envelist update helper: {err}"));
+        }
+        Ok(())
+    })();
+    if outcome.is_err() && created_target {
+        let _ = fs::remove_file(&target);
     }
-    Ok(())
+    outcome
+}
+
+/// The executable the updater installs to. A copy started from a versioned
+/// download is normalized to `envelist.exe` in the same folder, so a shortcut
+/// to that stable path keeps working across updates.
+fn installed_executable_path(running: &Path) -> Result<PathBuf, String> {
+    if running
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("envelist.exe"))
+    {
+        return Ok(running.to_path_buf());
+    }
+    let parent = running
+        .parent()
+        .ok_or_else(|| "The Envelist executable has no containing folder.".to_owned())?;
+    Ok(parent.join("envelist.exe"))
 }
 
 /// Checks the two things the helper needs: a writable executable folder and
@@ -611,6 +665,9 @@ struct HelperArgs {
     new_digest: String,
     old_digest: String,
     rollback: PathBuf,
+    /// A versioned executable that was running when the update started. It is
+    /// removed only after the new envelist.exe has started successfully.
+    retired: Option<PathBuf>,
 }
 
 /// Called at the very start of `main`. Returns true only when this process is
@@ -640,7 +697,7 @@ pub fn run_helper_if_requested() -> bool {
 }
 
 fn parse_helper_args(args: &[OsString]) -> Result<HelperArgs, String> {
-    if args.len() != 7 {
+    if args.len() != 8 {
         return Err("The update helper received an unexpected set of arguments.".to_owned());
     }
     let parent_pid = args[1]
@@ -664,6 +721,7 @@ fn parse_helper_args(args: &[OsString]) -> Result<HelperArgs, String> {
         new_digest,
         old_digest,
         rollback: PathBuf::from(&args[6]),
+        retired: (!args[7].is_empty()).then(|| PathBuf::from(&args[7])),
     })
 }
 
@@ -683,7 +741,17 @@ fn apply_update(args: HelperArgs) -> Result<(), String> {
     )?;
 
     match Command::new(&args.target).spawn() {
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            if let Some(retired) = args.retired.as_deref()
+                && retired != args.target
+            {
+                // The new executable is already running. If the old copy is
+                // locked by another process it can stay; the stable path is
+                // still the one that was just updated and launched.
+                let _ = fs::remove_file(retired);
+            }
+            Ok(())
+        }
         Err(err) => {
             let restored = fs::copy(&args.rollback, &args.target);
             Err(match restored {
@@ -896,6 +964,41 @@ mod tests {
         replace_executable(&target, &downloaded, &new_digest, &old_digest, &rollback).unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"new binary");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn versioned_downloads_install_as_envelist_exe() {
+        let dir = scratch_dir("install-name");
+        let versioned = dir.join("envelist-0.8.1-windows-x64.exe");
+        let canonical = dir.join("envelist.exe");
+        assert_eq!(installed_executable_path(&versioned).unwrap(), canonical);
+
+        // A differently cased canonical path is still the same Windows file.
+        let differently_cased = dir.join("Envelist.EXE");
+        assert_eq!(
+            installed_executable_path(&differently_cased).unwrap(),
+            differently_cased
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn helper_receives_the_versioned_copy_to_retire() {
+        let args = vec![
+            OsString::from(HELPER_FLAG),
+            OsString::from("1234"),
+            OsString::from(r"C:\Apps\envelist.exe"),
+            OsString::from(r"C:\Updates\envelist.exe"),
+            OsString::from("a".repeat(64)),
+            OsString::from("b".repeat(64)),
+            OsString::from(r"C:\Updates\rollback\envelist-0.8.1.exe"),
+            OsString::from(r"C:\Apps\envelist-0.8.1-windows-x64.exe"),
+        ];
+        let parsed = parse_helper_args(&args).unwrap();
+        assert_eq!(
+            parsed.retired.as_deref(),
+            Some(Path::new(r"C:\Apps\envelist-0.8.1-windows-x64.exe"))
+        );
     }
 
     #[test]

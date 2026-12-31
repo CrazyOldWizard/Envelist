@@ -518,8 +518,7 @@ impl EnvelistApp {
             return;
         };
         let description = format!(
-            "The update was downloaded and its SHA-256 checksum matches the GitHub release.\n\nClick OK to restart Envelist and replace version {} with {version}. Your notes, settings and database stay where they are.\n\nClick Cancel to keep the update ready in Preferences for now. It will not install automatically.",
-            update::current_version()
+            "The update was downloaded and its SHA-256 checksum matches the GitHub release.\n\nClick OK to restart Envelist and install {version} as envelist.exe in its folder. Your notes, settings and database stay where they are.\n\nClick Cancel to keep the update ready in Preferences for now. It will not install automatically.",
         );
         let confirmed = rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Info)
